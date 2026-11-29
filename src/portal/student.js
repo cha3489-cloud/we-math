@@ -8,6 +8,7 @@ import {
   authErrorMessage,
 } from './domain.js';
 import { currentUserOrNull, signIn, signOut } from '../auth.js';
+import { GROWTH_RPC, growthEnabled, loadGrowth } from './growth.js';
 
 const byId = (id) => document.getElementById(id);
 const showError = (el, message) => { el.textContent = message || ''; };
@@ -100,6 +101,8 @@ async function loadDashboard(user) {
   byId('dashboard').hidden = false;
   byId('login').hidden = true; byId('logout').hidden = false;
   byId('pinChange').hidden = true;
+  // 성장 요약은 과제 화면과 독립: 실패해도 과제/제출 흐름과 globalError를 건드리지 않음
+  void loadGrowth(document, { rpc: () => supabase.rpc(GROWTH_RPC), enabled: growthEnabled(import.meta.env) });
 }
 
 function renderGroups(assignments, userId) {

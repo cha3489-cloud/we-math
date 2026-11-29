@@ -118,7 +118,7 @@ describe('operations migration chain', () => {
     expect(pub.filter((f) => f.anon).map((f) => f.sig).sort()).toEqual(ANON_RPC);
     const service = pub.filter((f) => f.name.startsWith('service_'));
     expect(service.map((f) => f.name).sort()).toEqual([
-      'service_claim_parent_messages', 'service_kiosk_attendance', 'service_operations_tick',
+      'service_claim_parent_messages', 'service_growth_weekly_tick', 'service_kiosk_attendance', 'service_operations_tick',
       'service_record_delivery_receipt', 'service_record_delivery_result', 'service_run_attendance_followups',
     ]);
     for (const f of service) expect([f.sig, f.anon, f.auth, f.svc]).toEqual([f.sig, false, false, true]);
