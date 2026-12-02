@@ -9,6 +9,7 @@ const html = readFileSync(resolve(root, 'admin/index.html'), 'utf8');
 const start = html.indexOf('<section id=sessionPilotSection');
 const sectionHtml = html.slice(start, html.indexOf('\n    </section>', start) + '\n    </section>'.length);
 const flush = async () => { for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0)); };
+const where = (el) => (el ? [el.tagName, el.id, el.className, el.closest?.('li')?.dataset.studentName ?? ''].join('|') : 'null');
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 
 const item = (patch) => ({
@@ -21,7 +22,7 @@ const QUEUE = { enabled: true, lesson_date: '2099-11-18', items: [
   item({ student_name: '막힘', first_focus: 'stuck_problem', priority: 'stuck_problem', priority_rank: 2, problem_refs: '7', homework_status: 'partial' }),
   item({ student_name: '개념', first_focus: 'concept', priority: 'urgent', priority_rank: 1, plan_response: 'request_change' }),
 ] };
-const METRICS = { enabled: true, checkins: 3, eligible_attendance: 4, missing_checkin_rate: 0.25, change_request_rate: 0.333, checkin_duration_seconds: { median: 40 }, first_intervention_minutes: { median: 5 }, checkout_completion_rate: 0.5 };
+const METRICS = { enabled: true, checkins: 3, eligible_attendance: 4, missing_checkin_rate: 0.25, change_request_rate: 0.333, client_reported_checkin_seconds: { median: 40 }, first_intervention_minutes: { median: 5 }, checkout_completion_rate: 0.5 };
 
 function setup(handlers = {}) {
   const d = new JSDOM(`<main>${sectionHtml}</main>`).window.document;
@@ -159,6 +160,89 @@ describe('admin intervention recording', () => {
     await flush();
     expect(ctx.d.getElementById('sessionPilotAdminResult').textContent).toBe('처리는 완료됐지만 화면 새로고침에 실패했습니다.');
     expect(ctx.d.getElementById('sessionPilotInterventionForm').hidden).toBe(true);
+  });
+
+  it('does not report a failure when a newer manual refresh supersedes the post-save refresh', async () => {
+    const slow = deferred();
+    const ctx = setup({ admin_session_pilot_queue: [() => ({ data: QUEUE }), () => slow.promise, () => ({ data: QUEUE })] });
+    await open(ctx, '막힘');
+    fill(ctx.d);
+    submit(ctx.d);
+    await flush(); // write committed, post-save refresh is waiting on the slow queue load
+    ctx.d.getElementById('sessionPilotRefresh').click(); // newer manual refresh wins
+    await flush();
+    slow.resolve({ data: { ...QUEUE, items: [] } });
+    await flush();
+    expect(ctx.d.getElementById('sessionPilotAdminResult').textContent).toBe('개입 기록을 저장했습니다.');
+    expect(ctx.d.getElementById('sessionPilotAdminError').textContent).toBe('');
+    expect(names(ctx.d)).toEqual(['개념', '막힘', '바로시작']); // the stale (empty) snapshot was not applied
+  });
+
+  it('suppresses a stale post-save refresh failure after a newer refresh already succeeded', async () => {
+    const slow = deferred();
+    const ctx = setup({ admin_session_pilot_queue: [() => ({ data: QUEUE }), () => slow.promise, () => ({ data: QUEUE })] });
+    await open(ctx, '막힘');
+    fill(ctx.d);
+    submit(ctx.d);
+    await flush();
+    ctx.d.getElementById('sessionPilotRefresh').click();
+    await flush();
+    slow.resolve(new Error('stale network error'));
+    await flush();
+    expect(ctx.d.getElementById('sessionPilotAdminResult').textContent).toBe('개입 기록을 저장했습니다.');
+    expect(ctx.d.getElementById('sessionPilotAdminError').textContent).toBe('');
+  });
+
+  it('suppresses a stale toggle refresh failure after a newer manual refresh succeeded', async () => {
+    const slow = deferred();
+    const ctx = setup({ admin_session_pilot_queue: [() => ({ data: QUEUE }), () => slow.promise, () => ({ data: QUEUE })] });
+    await ctx.pilot.refresh();
+    const toggle = ctx.d.getElementById('sessionPilotEnabled');
+    toggle.checked = false;
+    toggle.dispatchEvent(new ctx.d.defaultView.Event('change'));
+    await flush();
+    ctx.d.getElementById('sessionPilotRefresh').click();
+    await flush();
+    slow.resolve(new Error('stale network error'));
+    await flush();
+    expect(ctx.d.getElementById('sessionPilotAdminResult').textContent).toBe('수업 체크 시범 운영을 껐습니다.');
+  });
+
+  const recordButton = (d, name) => [...d.querySelectorAll('#sessionPilotQueue > li')].find((li) => li.dataset.studentName === name)?.querySelector('.session-pilot-record');
+
+  it('returns focus to the originating 개입 기록 button after cancel', async () => {
+    const ctx = setup();
+    await open(ctx, '막힘');
+    expect(where(ctx.d.activeElement)).toBe(where(ctx.d.getElementById('sessionPilotInterventionTitle')));
+    ctx.d.getElementById('sessionPilotInterventionCancel').focus();
+    ctx.d.getElementById('sessionPilotInterventionCancel').click();
+    expect(ctx.d.getElementById('sessionPilotInterventionForm').hidden).toBe(true);
+    expect(where(ctx.d.activeElement)).toBe(where(recordButton(ctx.d, '막힘')));
+  });
+
+  it('returns focus to the re-rendered 개입 기록 button for the same student after save', async () => {
+    const ctx = setup();
+    await open(ctx, '막힘');
+    fill(ctx.d);
+    ctx.d.getElementById('sessionPilotInterventionSubmit').focus();
+    submit(ctx.d);
+    await flush();
+    expect(ctx.d.getElementById('sessionPilotAdminResult').textContent).toBe('개입 기록을 저장했습니다.');
+    const button = recordButton(ctx.d, '막힘');
+    expect(button.isConnected).toBe(true);
+    expect(where(ctx.d.activeElement)).toBe(where(button));
+    expect(ctx.d.activeElement === button).toBe(true);
+  });
+
+  it('falls back to the visible queue refresh button when the originating student is gone after save', async () => {
+    const ctx = setup({ admin_session_pilot_queue: [() => ({ data: QUEUE }), () => ({ data: { ...QUEUE, items: [QUEUE.items[0]] } })] });
+    await open(ctx, '막힘');
+    fill(ctx.d);
+    ctx.d.getElementById('sessionPilotInterventionSubmit').focus();
+    submit(ctx.d);
+    await flush();
+    expect(recordButton(ctx.d, '막힘')).toBeUndefined();
+    expect(where(ctx.d.activeElement)).toBe(where(ctx.d.getElementById('sessionPilotRefresh')));
   });
 
   it('clears the selection when the selected student disappears from a refresh', async () => {

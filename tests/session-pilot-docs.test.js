@@ -18,6 +18,25 @@ describe('session pilot documentation and boundaries', () => {
     expect(doc).toMatch(/이 MVP는 Notion을 호출하지 않/);
   });
 
+  it('documents the check-in duration as client-reported, non-authoritative telemetry', () => {
+    const doc = read('docs/session-pilot.md');
+    expect(doc).toContain('client_reported_checkin_seconds');
+    expect(doc).not.toContain('checkin_duration_seconds');
+    expect(doc).toMatch(/기기 보고값/);
+    expect(doc).toMatch(/서버가 측정한 값이 아닙니다/);
+    expect(doc).not.toMatch(/서버(가|에서) 측정한 (체크인 )?소요/);
+  });
+
+  it('states honestly that duplicate protection was not tested from separate DB connections', () => {
+    const doc = read('docs/session-pilot.md');
+    expect(doc).toContain('### 동시 요청 검증의 한계');
+    expect(doc).toMatch(/PGlite는 연결이 하나/);
+    expect(doc).toMatch(/별도 연결에서 동시에 보낸 요청은 테스트하지 않았습니다/);
+    expect(doc).toMatch(/for update/);
+    expect(doc).toMatch(/unique/);
+    expect(doc).toMatch(/운영 적용 전에 실제 Postgres/);
+  });
+
   it('makes no Notion or external network calls from pilot code', () => {
     for (const file of PILOT_FILES) {
       const text = read(file);

@@ -74,7 +74,9 @@ export function normalizeProblemRefs(text) {
 const chosen = (selection, keys) => keys.filter((key) => !selection?.[key]);
 const clampDuration = (seconds) => (Number.isFinite(seconds) ? Math.min(3600, Math.max(0, Math.round(seconds))) : null);
 
-export function buildCheckinArgs(selection, { requestId, planRevision = null, problemRefs = '', durationSeconds = null } = {}) {
+// The duration is measured by the tablet's own clock (screen shown → submit tap) and is sent as
+// client-reported, non-authoritative telemetry. The server stores it as-is; it never claims to measure it.
+export function buildCheckinArgs(selection, { requestId, planRevision = null, problemRefs = '', clientReportedDurationSeconds = null } = {}) {
   const hasPlan = Number.isInteger(planRevision);
   const missing = chosen(selection, hasPlan ? ['homework', 'focus', 'caution', 'plan'] : ['homework', 'focus', 'caution']);
   const refs = normalizeProblemRefs(problemRefs);
@@ -89,7 +91,7 @@ export function buildCheckinArgs(selection, { requestId, planRevision = null, pr
     p_plan_revision: hasPlan ? planRevision : null,
     p_plan_response: hasPlan ? selection.plan : null,
     p_problem_refs: refs.value,
-    p_duration_seconds: clampDuration(durationSeconds),
+    p_client_reported_duration_seconds: clampDuration(clientReportedDurationSeconds),
   } };
 }
 
@@ -156,7 +158,7 @@ export function metricsRows(m) {
     ['체크인', `${m?.checkins ?? 0}건 / 출석 ${m?.eligible_attendance ?? 0}건`],
     ['체크인 누락률', pct(m?.missing_checkin_rate)],
     ['계획 변경 요청률', pct(m?.change_request_rate)],
-    ['체크인 소요(중앙값)', num(m?.checkin_duration_seconds?.median, '초')],
+    ['체크인 소요(기기 보고값·참고용, 중앙값)', num(m?.client_reported_checkin_seconds?.median, '초')],
     ['첫 개입까지(중앙값)', num(m?.first_intervention_minutes?.median, '분')],
     ['체크아웃 완료율', pct(m?.checkout_completion_rate)],
   ];

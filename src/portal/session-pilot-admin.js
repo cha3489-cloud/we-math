@@ -69,6 +69,17 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     }
   }
 
+  // After a committed write: false only when this post-commit refresh was the latest one and failed.
+  // Superseded by a newer refresh (which then owns the screen and its own error) is not a failure.
+  async function refreshedAfterCommit() {
+    try {
+      await coordinator.refreshOutcome(load); // 'applied' or 'superseded' — both mean nothing failed for this caller
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function detailLines(item) {
     const lines = [
       `먼저: ${focusLabel(item.first_focus)}`,
@@ -148,6 +159,18 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     byId('sessionPilotInterventionTitle').focus();
   }
 
+  // Focus that sat in the (now hidden) form, or fell back to <body>, returns to the originating
+  // "개입 기록" button for that check-in if it is still in the queue, else to the visible refresh button.
+  function focusLost() {
+    const activeEl = document.activeElement;
+    return !activeEl || activeEl === document.body || !activeEl.isConnected || byId('sessionPilotInterventionForm').contains(activeEl);
+  }
+  function restoreFocus(checkinId) {
+    if (!active() || !focusLost()) return;
+    const card = [...byId('sessionPilotQueue').children].find((li) => li.dataset.checkinId === checkinId);
+    (card?.querySelector('.session-pilot-record') || byId('sessionPilotRefresh')).focus();
+  }
+
   function closeForm() {
     state.selected = null;
     byId('sessionPilotInterventionForm').hidden = true;
@@ -185,9 +208,10 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     if (state.pending?.requestId === requestId) state.pending = null;
     if (!active()) return;
     if (state.selected?.checkin_id === target) closeForm();
-    let refreshed = false;
-    try { refreshed = await coordinator.refresh(load); } catch { refreshed = false; }
-    if (active()) setResult(refreshed ? '개입 기록을 저장했습니다.' : REFRESH_FAILED_COPY);
+    const refreshed = await refreshedAfterCommit();
+    if (!active()) return;
+    setResult(refreshed ? '개입 기록을 저장했습니다.' : REFRESH_FAILED_COPY);
+    restoreFocus(target);
   }
 
   async function toggle() {
@@ -210,13 +234,15 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     state.busy = false;
     input.disabled = false;
     if (!active()) return;
-    let refreshed = false;
-    try { refreshed = await coordinator.refresh(load); } catch { refreshed = false; }
-    if (active()) setResult(refreshed ? (wanted ? '수업 체크 시범 운영을 켰습니다.' : '수업 체크 시범 운영을 껐습니다.') : REFRESH_FAILED_COPY);
+    if (active()) setResult(await refreshedAfterCommit() ? (wanted ? '수업 체크 시범 운영을 켰습니다.' : '수업 체크 시범 운영을 껐습니다.') : REFRESH_FAILED_COPY);
   }
 
   const onSubmit = (event) => { event.preventDefault(); submitIntervention(); };
-  const onCancel = () => closeForm();
+  const onCancel = () => {
+    const origin = state.selected?.checkin_id;
+    closeForm();
+    restoreFocus(origin);
+  };
   const onRefresh = () => { setResult(''); refresh(); };
   byId('sessionPilotInterventionForm').addEventListener('submit', onSubmit);
   byId('sessionPilotInterventionCancel').addEventListener('click', onCancel);

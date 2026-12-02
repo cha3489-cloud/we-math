@@ -157,7 +157,7 @@ export function createSessionPilotController(document, {
         requestId: checkinRequestId,
         planRevision: view.plan?.state === 'ready' ? view.plan.revision : null,
         problemRefs: byId('sessionPilotRefs').value,
-        durationSeconds: startedAt === null ? null : (now() - startedAt) / 1000,
+        clientReportedDurationSeconds: startedAt === null ? null : (now() - startedAt) / 1000,
       })
       : buildCheckoutArgs(checkoutSel, { requestId: checkoutRequestId, problemRefs: byId('sessionPilotNextRefs').value });
     if (!built.ok) { reportMissing(isCheckin ? checkinGroups() : CHECKOUT_GROUPS, built.missing); return; }
@@ -188,7 +188,10 @@ export function createSessionPilotController(document, {
     } else {
       setStatus(isCheckin ? COPY.checkinDone : COPY.checkoutDone);
     }
-    if (isCheckin) onContinue();
+    if (isCheckin) { onContinue(); return; }
+    // The checkout form is now hidden: move focus to what is visible — the completed summary, or the
+    // status line when the refresh failed (it says the checkout was saved).
+    (refreshed ? byId('sessionPilotSummary') : byId('sessionPilotStatus')).focus();
   }
 
   byId('sessionPilotCheckinGroups').addEventListener('change', (event) => {

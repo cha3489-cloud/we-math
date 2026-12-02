@@ -63,17 +63,29 @@
 - 감사: 모든 쓰기가 `operations_audit`에 남습니다. 학생 쓰기는 `actor_kind='student'`(본인 auth UUID), 관리자 쓰기는 `admin`, 마이그레이션 시드는 `system`입니다. 이를 위해 `operations_audit.actor_kind` 허용 값에 `student`를 추가했습니다.
 - 화면 상태 규칙: 최신 요청 결과만 반영, 대상(학생·체크인 ID·요청 ID·계획 revision)은 await 전에 고정, 새로고침 뒤 선택한 학생이 사라지면 선택 해제, 저장은 됐지만 새로고침이 실패하면 “저장됐지만 새로고침 실패”로 사실대로 알림, 로그아웃·화면 이동 뒤 늦게 온 응답은 무시.
 
+### 동시 요청 검증의 한계
+
+- 같은 학생의 같은 날 체크인·체크아웃은 서버 함수가 먼저 학생 행을 `for update`로 잠근 뒤 기존 기록을 찾고, 마지막 방어선으로 `unique (student_id, lesson_date)`·`request_id unique`가 있습니다. 개입 기록은 `on conflict (request_id) do nothing` 후 기존 행을 돌려줍니다.
+- 로컬 테스트 DB인 PGlite는 연결이 하나라서, 별도 연결에서 동시에 보낸 요청은 테스트하지 않았습니다. 테스트는 같은 연결의 재시도·중복 요청과, 잠금을 건너뛴 쓰기도 unique 제약에 막힌다는 점만 확인합니다.
+- 남은 위험: 설계상 같은 학생의 동시 요청은 잠금 때문에 차례로 처리되어 두 번째가 `already_submitted`를 받아야 하지만, 이것을 실제 두 연결로 확인하지는 않았습니다. 설계가 틀렸더라도 중복 행은 unique 제약이 막고, 그때 두 번째 요청은 `already_submitted` 대신 unique 위반 오류(23505)를 받을 수 있습니다. 운영 적용 전에 실제 Postgres(스테이징/로컬 Supabase)에서 두 연결로 동시 체크인·체크아웃·개입 기록을 보내 한 건만 저장되는지 확인합니다.
+
 ## 지표 (집계만)
 
 `admin_session_pilot_metrics(p_from, p_to)` (최대 31일)은 숫자만 돌려줍니다. 학생 ID·이름·문제 번호·메모는 포함하지 않습니다.
 
-- `checkin_duration_seconds` 체크인 소요 시간(화면 표시 → 저장, 0~3600초) 중앙값·평균
-- `missing_checkin_rate` 체크인 누락률 = 계정 연결 학생의 출석(출석/지각, 취소 안 된 수업) 중 같은 날 체크인이 없는 비율
+- `client_reported_checkin_seconds` 체크인 소요 시간 **기기 보고값**(태블릿 시계로 잰 화면 표시 → 저장 누름, 0~3600초) 중앙값·평균. 참고용 텔레메트리입니다 — 아래 참고.
+- `missing_checkin_rate` 체크인 누락률 = 체크인할 수 있는 학생의 출석(출석/지각, 취소 안 된 수업) 중 같은 날 체크인이 없는 비율. “체크인할 수 있는 학생”은 `private.student_for_current_user()`와 같은 조건(계정 연결 + `student` 역할 + 계정 정지 아님 + PIN 변경 완료 + 학생 상태 `active`/`returning`)입니다. 정지·PIN 초기화·다른 역할·휴원·퇴원 학생은 분모에 넣지 않습니다.
 - `change_request_rate` 계획 변경 요청률 = 계획 응답 중 `request_change` 비율
 - `first_intervention_minutes` 체크인부터 첫 개입 기록까지(분) 중앙값·평균
 - `checkout_completion_rate` 체크아웃 완료율 = 체크아웃 / 체크인
 
 관리자 화면은 최근 14일을 표시합니다.
+
+### 체크인 소요 시간은 기기 보고값입니다
+
+체크인 소요 시간은 서버가 측정한 값이 아닙니다. 태블릿이 자기 시계로 잰 초 단위 값을 `p_client_reported_duration_seconds`로 보내고, 서버는 범위(0~3600초)만 확인해 `session_checkins.client_reported_duration_seconds`에 그대로 저장합니다. 따라서 기기 시계 오류·화면 재진입·조작된 요청에 따라 틀릴 수 있으며, 개별 학생 평가나 운영 판단의 근거로 쓰지 않고 시범 운영의 대략적인 경향(“1분 안에 끝나는가”)을 보는 참고 지표로만 씁니다. 관리자 화면에도 “기기 보고값·참고용”으로 표시합니다. 값에는 학생 ID·이름이 붙지 않고 집계(중앙값·평균)로만 나갑니다.
+
+서버 측 시작 시각 기록(오늘 화면 조회 때 시작 행 쓰기)은 이번 MVP에서 넣지 않았습니다. 현재 읽기 전용인 조회 RPC에 쓰기가 생기고, 시작 시점도 결국 기기가 정하므로 신뢰도가 크게 오르지 않기 때문입니다.
 
 ## 향후 Notion 요약 내보내기 경계
 

@@ -184,13 +184,15 @@ create table public.session_checkins (
   caution text not null check (caution in ('condition_marking', 'first_line', 'calculation_work', 'redo')),
   plan_response text check (plan_response in ('confirm', 'request_change')),
   problem_refs text check (problem_refs is null or char_length(problem_refs) between 1 and 60),
-  duration_seconds integer check (duration_seconds is null or duration_seconds between 0 and 3600),
+  client_reported_duration_seconds integer check (client_reported_duration_seconds is null or client_reported_duration_seconds between 0 and 3600),
   submitted_by uuid not null references public.profiles(id) on delete restrict,
   submitted_at timestamptz not null default now(),
   unique (student_id, lesson_date),
   check ((plan_id is null) = (plan_revision is null)),
   check ((plan_id is null) = (plan_response is null))
 );
+comment on column public.session_checkins.client_reported_duration_seconds is
+  'Client-reported telemetry: seconds from the tablet showing the check-in to the submit tap, measured by the device clock. Not authoritative and not server-measured; only range-checked (0-3600). Aggregate pilot metrics only.';
 create index session_checkins_lesson_date_idx on public.session_checkins (lesson_date, submitted_at);
 create trigger guard_session_checkins before insert or update or delete on public.session_checkins
   for each row execute function private.guard_session_pilot_row();
@@ -263,7 +265,7 @@ $$;
 
 create function private.session_pilot_checkin_at(
   p_request_id uuid, p_homework_status text, p_first_focus text, p_caution text,
-  p_plan_revision integer, p_plan_response text, p_problem_refs text, p_duration_seconds integer, p_now timestamptz
+  p_plan_revision integer, p_plan_response text, p_problem_refs text, p_client_reported_duration_seconds integer, p_now timestamptz
 )
 returns jsonb
 language plpgsql
@@ -297,7 +299,7 @@ begin
     raise exception 'invalid first focus' using errcode = '22023'; end if;
   if p_caution is null or p_caution not in ('condition_marking', 'first_line', 'calculation_work', 'redo') then
     raise exception 'invalid caution' using errcode = '22023'; end if;
-  if p_duration_seconds is not null and p_duration_seconds not between 0 and 3600 then
+  if p_client_reported_duration_seconds is not null and p_client_reported_duration_seconds not between 0 and 3600 then
     raise exception 'invalid duration' using errcode = '22023'; end if;
   v_refs := private.normalize_problem_refs(p_problem_refs);
 
@@ -322,10 +324,10 @@ begin
   v_prev := private.session_pilot_write_begin('student');
   insert into public.session_checkins (
     request_id, student_id, lesson_date, attendance_id, plan_id, plan_revision, homework_status, first_focus,
-    caution, plan_response, problem_refs, duration_seconds, submitted_by, submitted_at
+    caution, plan_response, problem_refs, client_reported_duration_seconds, submitted_by, submitted_at
   ) values (
     p_request_id, v_student, v_day, v_attendance, v_plan.id, v_plan.source_revision, p_homework_status, p_first_focus,
-    p_caution, case when v_plan.id is null then null else p_plan_response end, v_refs, p_duration_seconds, auth.uid(), p_now
+    p_caution, case when v_plan.id is null then null else p_plan_response end, v_refs, p_client_reported_duration_seconds, auth.uid(), p_now
   ) returning id into v_id;
   perform private.session_pilot_write_end(v_prev);
   return jsonb_build_object('result', 'submitted', 'checkin_id', v_id, 'lesson_date', v_day);
@@ -334,7 +336,7 @@ $$;
 
 create function public.student_submit_session_checkin(
   p_request_id uuid, p_homework_status text, p_first_focus text, p_caution text,
-  p_plan_revision integer, p_plan_response text, p_problem_refs text, p_duration_seconds integer
+  p_plan_revision integer, p_plan_response text, p_problem_refs text, p_client_reported_duration_seconds integer
 )
 returns jsonb
 language plpgsql
@@ -343,7 +345,7 @@ set search_path = ''
 as $$
 begin
   return private.session_pilot_checkin_at(p_request_id, p_homework_status, p_first_focus, p_caution,
-    p_plan_revision, p_plan_response, p_problem_refs, p_duration_seconds, now());
+    p_plan_revision, p_plan_response, p_problem_refs, p_client_reported_duration_seconds, now());
 end;
 $$;
 
@@ -657,7 +659,7 @@ begin
     raise exception 'invalid metrics window' using errcode = '22023';
   end if;
   select count(*), count(distinct lesson_date), count(plan_response), count(*) filter (where plan_response = 'request_change'),
-         percentile_cont(0.5) within group (order by duration_seconds), avg(duration_seconds)
+         percentile_cont(0.5) within group (order by client_reported_duration_seconds), avg(client_reported_duration_seconds)
     into v_checkins, v_days, v_responses, v_changes, v_dur_median, v_dur_avg
     from public.session_checkins where lesson_date between p_from and p_to;
   select count(*) into v_checkouts from public.session_checkouts where lesson_date between p_from and p_to;
@@ -668,7 +670,10 @@ begin
       where c.lesson_date between p_from and p_to
       group by c.id, c.submitted_at
     ) f;
-  -- Eligible: account-linked students who actually attended (present/late) a non-cancelled class.
+  -- Eligible: students who attended (present/late) a non-cancelled class AND could actually check in,
+  -- i.e. exactly the accounts private.student_for_current_user() resolves (linked profile with the
+  -- student role, not suspended, PIN already changed, student status active/returning). Keep this
+  -- predicate in lockstep with that resolver so ineligible accounts never inflate the denominator.
   select count(*), count(*) filter (where not exists (
            select 1 from public.session_checkins c where c.student_id = e.student_id and c.lesson_date = e.day))
     into v_eligible, v_missing
@@ -677,7 +682,11 @@ begin
       from public.attendance_records r
       join public.class_sessions cs on cs.id = r.class_session_id
       join public.students st on st.id = r.student_id
-      where r.status in ('present', 'late') and cs.status <> 'cancelled' and st.account_profile_id is not null
+      join public.profiles pr on pr.id = st.account_profile_id
+      join public.user_roles ur on ur.user_id = pr.id and ur.role::text = 'student'
+      where r.status in ('present', 'late') and cs.status <> 'cancelled'
+        and pr.suspended_at is null and pr.must_change_pin = false
+        and st.status in ('active', 'returning')
         and private.kst_date(cs.starts_at) between p_from and p_to
     ) e;
   return jsonb_build_object(
@@ -689,7 +698,8 @@ begin
     'eligible_attendance', v_eligible,
     'missing_checkin_rate', case when v_eligible > 0 then round(v_missing::numeric / v_eligible, 3) end,
     'change_request_rate', case when v_responses > 0 then round(v_changes::numeric / v_responses, 3) end,
-    'checkin_duration_seconds', jsonb_build_object('median', round(v_dur_median::numeric, 1), 'average', round(v_dur_avg, 1)),
+    -- Tablet-clock telemetry, not server-measured: named so no consumer mistakes it for an authoritative timing.
+    'client_reported_checkin_seconds', jsonb_build_object('median', round(v_dur_median::numeric, 1), 'average', round(v_dur_avg, 1)),
     'first_intervention_minutes', jsonb_build_object('median', round(v_first_median::numeric, 1), 'average', round(v_first_avg, 1)),
     'checkout_completion_rate', case when v_checkins > 0 then round(v_checkouts::numeric / v_checkins, 3) end
   );

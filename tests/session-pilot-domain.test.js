@@ -71,17 +71,17 @@ describe('problem refs', () => {
 describe('RPC argument builders', () => {
   const sel = { homework: 'partial', focus: 'stuck_problem', caution: 'first_line', plan: 'confirm' };
   it('builds check-in args only when every required tap is chosen', () => {
-    expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, problemRefs: ' 7 ', durationSeconds: 41.6 })).toEqual({ ok: true, args: {
+    expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, problemRefs: ' 7 ', clientReportedDurationSeconds: 41.6 })).toEqual({ ok: true, args: {
       p_request_id: RID, p_homework_status: 'partial', p_first_focus: 'stuck_problem', p_caution: 'first_line',
-      p_plan_revision: 3, p_plan_response: 'confirm', p_problem_refs: '7', p_duration_seconds: 42,
+      p_plan_revision: 3, p_plan_response: 'confirm', p_problem_refs: '7', p_client_reported_duration_seconds: 42,
     } });
     expect(buildCheckinArgs({ ...sel, caution: null }, { requestId: RID, planRevision: 3 })).toEqual({ ok: false, missing: ['caution'] });
     expect(buildCheckinArgs({ ...sel, plan: null }, { requestId: RID, planRevision: 3 })).toEqual({ ok: false, missing: ['plan'] });
     // Without a published plan, the plan tap is neither required nor sent.
     expect(buildCheckinArgs({ ...sel, plan: null }, { requestId: RID, planRevision: null }).args).toMatchObject({ p_plan_revision: null, p_plan_response: null });
     expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, problemRefs: '<x>' })).toEqual({ ok: false, missing: ['problemRefs'] });
-    expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, durationSeconds: 99999 }).args.p_duration_seconds).toBe(3600);
-    expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, durationSeconds: NaN }).args.p_duration_seconds).toBeNull();
+    expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, clientReportedDurationSeconds: 99999 }).args.p_client_reported_duration_seconds).toBe(3600);
+    expect(buildCheckinArgs(sel, { requestId: RID, planRevision: 3, clientReportedDurationSeconds: NaN }).args.p_client_reported_duration_seconds).toBeNull();
   });
 
   it('builds checkout and intervention args', () => {
@@ -122,14 +122,23 @@ describe('KST, errors and metrics', () => {
   it('formats aggregate metrics with dashes for missing values', () => {
     expect(metricsRows({
       checkins: 12, eligible_attendance: 15, missing_checkin_rate: 0.2, change_request_rate: null,
-      checkin_duration_seconds: { median: 38.5 }, first_intervention_minutes: { median: 6 }, checkout_completion_rate: 0.917,
+      client_reported_checkin_seconds: { median: 38.5 }, first_intervention_minutes: { median: 6 }, checkout_completion_rate: 0.917,
     })).toEqual([
       ['체크인', '12건 / 출석 15건'],
       ['체크인 누락률', '20%'],
       ['계획 변경 요청률', '—'],
-      ['체크인 소요(중앙값)', '38.5초'],
+      ['체크인 소요(기기 보고값·참고용, 중앙값)', '38.5초'],
       ['첫 개입까지(중앙값)', '6분'],
       ['체크아웃 완료율', '91.7%'],
     ]);
+  });
+
+  it('never labels the tablet-reported check-in duration as a measured or authoritative value', () => {
+    const rows = metricsRows({ client_reported_checkin_seconds: { median: 40 } });
+    const label = rows.find(([, value]) => value === '40초')?.[0];
+    expect(label).toMatch(/기기 보고값/);
+    expect(label).toMatch(/참고용/);
+    // The old server-sounding key is not read at all.
+    expect(metricsRows({ checkin_duration_seconds: { median: 40 } }).some(([, value]) => value === '40초')).toBe(false);
   });
 });

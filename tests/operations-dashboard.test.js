@@ -73,6 +73,26 @@ describe('refresh coordinator', () => {
     expect(applied.at(-1)).toBe('after');
   });
 
+  it('reports a precise outcome: applied, superseded by a newer refresh (success or stale failure), or thrown when the latest fails', async () => {
+    const applied = [];
+    const coordinator = createRefreshCoordinator((data) => applied.push(data));
+    await expect(coordinator.refreshOutcome(async () => 'a')).resolves.toBe('applied');
+    let resolveSlow;
+    const slow = coordinator.refreshOutcome(() => new Promise((resolve) => { resolveSlow = resolve; }));
+    await expect(coordinator.refreshOutcome(async () => 'b')).resolves.toBe('applied');
+    resolveSlow('stale');
+    await expect(slow).resolves.toBe('superseded');
+    let rejectSlow;
+    const failing = coordinator.refreshOutcome(() => new Promise((resolve, reject) => { rejectSlow = reject; }));
+    await coordinator.refreshOutcome(async () => 'c');
+    rejectSlow(new Error('stale network error'));
+    await expect(failing).resolves.toBe('superseded');
+    await expect(coordinator.refreshOutcome(async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    expect(applied).toEqual(['a', 'b', 'c']);
+    // The boolean refresh() contract used by other screens is unchanged.
+    await expect(coordinator.refresh(async () => 'd')).resolves.toBe(true);
+  });
+
   it('suppresses an older failed refresh after a newer refresh has already won', async () => {
     const applied = [];
     const coordinator = createRefreshCoordinator((data) => applied.push(data));

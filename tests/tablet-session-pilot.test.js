@@ -11,6 +11,7 @@ const sectionHtml = html.slice(html.indexOf('<section id=sessionPilot'), html.in
 const doc = () => new JSDOM(`<main>${sectionHtml}<h2 id=todayPlanTitle tabindex=-1>오늘 학습 순서</h2></main>`).window.document;
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 const flush = () => new Promise((r) => setTimeout(r, 0));
+const where = (el) => (el ? [el.tagName, el.id, el.className, el.closest?.('li')?.dataset.studentName ?? ''].join('|') : 'null');
 
 const ready = (patch = {}) => ({ enabled: true, status: 'ready', lesson_date: '2099-11-18', plan: { state: 'ready', revision: 3 }, checkin: null, checkout: null, ...patch });
 const CHECKIN_ROW = { id: 'c1', homework_status: 'partial', first_focus: 'stuck_problem', caution: 'first_line', plan_response: 'confirm', problem_refs: '7' };
@@ -85,7 +86,7 @@ describe('tablet session pilot check-in', () => {
     expect(submitCheckin).toHaveBeenCalledTimes(1);
     expect(submitCheckin.mock.calls[0][0]).toEqual({
       p_request_id: 'req-1', p_homework_status: 'partial', p_first_focus: 'stuck_problem', p_caution: 'first_line',
-      p_plan_revision: 3, p_plan_response: 'confirm', p_problem_refs: '7', p_duration_seconds: 45,
+      p_plan_revision: 3, p_plan_response: 'confirm', p_problem_refs: '7', p_client_reported_duration_seconds: 45,
     });
     expect(d.getElementById('sessionPilotCheckin').hidden).toBe(true);
     expect(d.getElementById('sessionPilotDone').hidden).toBe(false);
@@ -185,6 +186,36 @@ describe('tablet session pilot checkout', () => {
     expect(d.getElementById('sessionPilotCheckout').hidden).toBe(true);
     expect(d.getElementById('sessionPilotCheckoutOpen').hidden).toBe(true);
     expect(d.getElementById('sessionPilotSummary').textContent).toBe('오늘 수업 체크 완료 · 목표 일부 했어요 · 재풀이 도움이 필요해요 · 다음: 12');
+  });
+
+  const completeCheckout = async (d) => {
+    d.getElementById('sessionPilotCheckoutOpen').click();
+    d.getElementById('sessionPilotCheckoutSubmit').focus();
+    pick(d, 'goal', 'complete'); pick(d, 'redo', 'none');
+    d.getElementById('sessionPilotCheckoutSubmit').focus();
+    submitForm(d, 'sessionPilotCheckout');
+    await flush(); await flush();
+  };
+
+  it('moves focus from the now-hidden checkout form to the visible checkout summary', async () => {
+    const { d, controller } = setup({ today: [{ data: ready({ checkin: CHECKIN_ROW }) }, { data: ready({ checkin: CHECKIN_ROW, checkout: { goal_status: 'complete', redo_result: 'none', next_problem_refs: null } }) }] });
+    await controller.load();
+    await completeCheckout(d);
+    const summary = d.getElementById('sessionPilotSummary');
+    expect(d.getElementById('sessionPilotCheckout').hidden).toBe(true);
+    expect(summary.closest('[hidden]')).toBeNull();
+    expect(where(d.activeElement)).toBe(where(summary));
+    expect(summary.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('moves focus to the visible status when the checkout saved but the refresh failed', async () => {
+    const { d, controller } = setup({ today: [{ data: ready({ checkin: CHECKIN_ROW }) }, new Error('offline')] });
+    await controller.load();
+    await completeCheckout(d);
+    const statusEl = d.getElementById('sessionPilotStatus');
+    expect(statusEl.textContent).toBe('마무리 체크는 저장됐어요. 화면을 새로 고치지 못했으니 잠시 뒤 다시 열어 주세요.');
+    expect(statusEl.closest('[hidden]')).toBeNull();
+    expect(where(d.activeElement)).toBe(where(statusEl));
   });
 });
 

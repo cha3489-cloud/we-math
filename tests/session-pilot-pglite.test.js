@@ -104,8 +104,8 @@ describe('student session check-in', () => {
     // Network retry with the same request id, and a second device tap with a new id, both converge.
     expect(await checkinAt(REQ[0], { ...CHECKIN, revision: rev })).toMatchObject({ result: 'already_submitted', checkin_id: first.checkin_id });
     expect(await checkinAt(REQ[1], { ...CHECKIN, homework: 'complete' })).toMatchObject({ result: 'already_submitted', checkin_id: first.checkin_id });
-    const rows = await all(`select student_id, plan_id, plan_revision, homework_status, first_focus, caution, plan_response, problem_refs, duration_seconds from public.session_checkins`);
-    expect(rows).toEqual([{ student_id: s.student, plan_id: plan, plan_revision: rev, homework_status: 'partial', first_focus: 'stuck_problem', caution: 'first_line', plan_response: 'confirm', problem_refs: '3, 7-2', duration_seconds: 42 }]);
+    const rows = await all(`select student_id, plan_id, plan_revision, homework_status, first_focus, caution, plan_response, problem_refs, client_reported_duration_seconds from public.session_checkins`);
+    expect(rows).toEqual([{ student_id: s.student, plan_id: plan, plan_revision: rev, homework_status: 'partial', first_focus: 'stuck_problem', caution: 'first_line', plan_response: 'confirm', problem_refs: '3, 7-2', client_reported_duration_seconds: 42 }]);
     const audit = await all(`select action, actor_id, actor_kind from public.operations_audit where entity='session_checkins'`);
     expect(audit).toEqual([{ action: 'INSERT', actor_id: STUDENT_PROFILE, actor_kind: 'student' }]);
     expect((await todayAt()).checkin).toMatchObject({ id: first.checkin_id, homework_status: 'partial', first_focus: 'stuck_problem' });
@@ -174,6 +174,29 @@ describe('student session check-in', () => {
 const checkoutAt = (request, { goal = 'partial', redo = 'needs_help', refs = '12, 15' } = {}, at = LATER, uid = STUDENT_PROFILE) => asStudent(async () => (await one(
   `select private.session_pilot_checkout_at($1, $2, $3, $4, $5::timestamptz) as v`, [request, goal, redo, refs, at],
 )).v, uid);
+
+describe('duplicate backstops (single PGlite connection — see docs: 동시 요청 검증의 한계)', () => {
+  // PGlite has one connection, so two truly concurrent transactions cannot be raced here. These tests
+  // pin the database-level backstops a lost race would hit: even a write that skipped the per-student
+  // row lock and the already_submitted lookup cannot create a second same-day row.
+  const raw = async (sql, params) => {
+    await db.query(`select set_config('sequence.session_pilot_write', 'student', false)`);
+    try { return await db.query(sql, params); } finally { await db.query(`select set_config('sequence.session_pilot_write', '', false)`); }
+  };
+  it('rejects a second same-day check-in or checkout row for the same student at the constraint level', async () => {
+    await boot();
+    await enable();
+    const s = await addStudent('가나다', STUDENT_PROFILE);
+    const c = await checkinAt(REQ[0], { ...CHECKIN, response: null });
+    await expect(raw(`insert into public.session_checkins (request_id, student_id, lesson_date, homework_status, first_focus, caution, submitted_by)
+      values ($1, $2, $3::date, 'complete', 'concept', 'redo', $4)`, [REQ[1], s.student, DAY, STUDENT_PROFILE])).rejects.toThrow(/duplicate key|unique/);
+    await checkoutAt(REQ[2]);
+    await expect(raw(`insert into public.session_checkouts (request_id, checkin_id, student_id, lesson_date, goal_status, redo_result, submitted_by)
+      values ($1, $2, $3, $4::date, 'complete', 'none', $5)`, [REQ[3], c.checkin_id, s.student, DAY, STUDENT_PROFILE])).rejects.toThrow(/duplicate key|unique/);
+    expect((await one(`select count(*)::int as n from public.session_checkins`)).n).toBe(1);
+    expect((await one(`select count(*)::int as n from public.session_checkouts`)).n).toBe(1);
+  }, 60_000);
+});
 
 describe('student session checkout', () => {
   it('requires the same-day check-in, then records one immutable, audited checkout retry-safely', async () => {
@@ -335,7 +358,7 @@ describe('pilot metrics', () => {
       enabled: true, from: '2099-11-05', to: '2099-11-18', lesson_days: 1,
       checkins: 2, eligible_attendance: 3, missing_checkin_rate: 0.333,
       change_request_rate: 0.5,
-      checkin_duration_seconds: { median: 60, average: 60 },
+      client_reported_checkin_seconds: { median: 60, average: 60 },
       first_intervention_minutes: { median: 10, average: 10 },
       checkout_completion_rate: 0.5,
     });
@@ -343,11 +366,59 @@ describe('pilot metrics', () => {
     for (const secret of [a.student, b.student, ca.checkin_id, '에이', '비이', '3, 7-2', STUDENT_PROFILE]) expect(json).not.toContain(secret);
   }, 120_000);
 
+  it('names the tablet-supplied duration as client-reported, non-authoritative telemetry everywhere', async () => {
+    await boot();
+    const cols = (await all(`select column_name from information_schema.columns where table_schema='public' and table_name='session_checkins'`)).map((r) => r.column_name);
+    expect(cols).toContain('client_reported_duration_seconds');
+    expect(cols).not.toContain('duration_seconds');
+    const comment = (await one(`select col_description('public.session_checkins'::regclass, a.attnum) as c from pg_attribute a
+      where a.attrelid='public.session_checkins'::regclass and a.attname='client_reported_duration_seconds'`)).c;
+    expect(comment).toMatch(/client-reported/i);
+    expect(comment).toMatch(/not authoritative/i);
+    const args = (await one(`select proargnames from pg_proc where proname='student_submit_session_checkin'`)).proargnames;
+    expect(args).toContain('p_client_reported_duration_seconds');
+    expect(args).not.toContain('p_duration_seconds');
+    const m = (await one(`select public.admin_session_pilot_metrics($1::date, $2::date) as v`, [DAY, DAY])).v;
+    expect(Object.keys(m)).toContain('client_reported_checkin_seconds');
+    expect(Object.keys(m).filter((k) => /duration|measured/.test(k))).toEqual([]);
+  }, 60_000);
+
+  it('counts as eligible only students that private.student_for_current_user() would resolve', async () => {
+    await boot();
+    await enable();
+    const kioskToken = (await one(`select public.admin_register_kiosk_device('입구') as t`)).t;
+    const arrive = async (s) => one(`select private.kiosk_attendance_at($1, 'check_in', $2, $3::timestamptz, '198.51.100.7') as r`, [kioskToken, await testVerifier(await issueTestCode(db, s.student)), ARRIVE]);
+    const ok = await addLinkedStudent('정상');
+    const suspended = await addLinkedStudent('정지');
+    const pinReset = await addLinkedStudent('핀초기화');
+    const wrongRole = await addLinkedStudent('역할오류');
+    const paused = await addLinkedStudent('휴원');
+    const withdrawn = await addLinkedStudent('퇴원');
+    const unlinked = await addStudent('계정없음', null);
+    for (const s of [ok, suspended, pinReset, wrongRole, paused, withdrawn, unlinked]) await arrive(s);
+    await db.query(`update public.profiles set suspended_at = now() where id=$1`, [suspended.profile]);
+    await db.query(`update public.profiles set must_change_pin = true where id=$1`, [pinReset.profile]);
+    await db.query(`update public.user_roles set role = 'parent' where user_id=$1`, [wrongRole.profile]);
+    await db.query(`update public.students set status = 'paused' where id=$1`, [paused.student]);
+    await db.query(`update public.students set status = 'withdrawn' where id=$1`, [withdrawn.student]);
+    // Sanity: the student resolver rejects every ineligible account (so none of them could ever check in).
+    for (const s of [suspended, pinReset, wrongRole, paused, withdrawn]) {
+      expect(await asStudent(async () => (await one(`select private.student_for_current_user() as v`)).v, s.profile)).toBeNull();
+    }
+    expect(await asStudent(async () => (await one(`select private.student_for_current_user() as v`)).v, ok.profile)).toBe(ok.student);
+
+    const m = (await one(`select public.admin_session_pilot_metrics($1::date, $2::date) as v`, [DAY, DAY])).v;
+    expect(m).toMatchObject({ eligible_attendance: 1, missing_checkin_rate: 1 });
+    await checkinAt(REQ[0], { ...CHECKIN, response: null }, DURING, ok.profile);
+    expect((await one(`select public.admin_session_pilot_metrics($1::date, $2::date) as v`, [DAY, DAY])).v)
+      .toMatchObject({ eligible_attendance: 1, missing_checkin_rate: 0 });
+  }, 120_000);
+
   it('is admin-only, bounded to a 31-day window, and null-safe with no data', async () => {
     await boot();
     expect((await one(`select public.admin_session_pilot_metrics($1::date, $2::date) as v`, [DAY, DAY])).v).toMatchObject({
       enabled: false, checkins: 0, eligible_attendance: 0, missing_checkin_rate: null, change_request_rate: null,
-      checkin_duration_seconds: { median: null, average: null }, first_intervention_minutes: { median: null, average: null }, checkout_completion_rate: null,
+      client_reported_checkin_seconds: { median: null, average: null }, first_intervention_minutes: { median: null, average: null }, checkout_completion_rate: null,
     });
     await expect(db.query(`select public.admin_session_pilot_metrics('2099-01-01'::date, '2099-03-01'::date)`)).rejects.toThrow(/invalid metrics window/);
     await expect(db.query(`select public.admin_session_pilot_metrics('2099-01-02'::date, '2099-01-01'::date)`)).rejects.toThrow(/invalid metrics window/);

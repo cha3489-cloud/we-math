@@ -62,7 +62,7 @@
       <button id=sessionPilotCheckinSubmit class=session-pilot-submit type=submit>체크하고 시작하기</button>
     </form>
     <div id=sessionPilotDone class=session-pilot-done hidden>
-      <p id=sessionPilotSummary class=session-pilot-summary></p>
+      <p id=sessionPilotSummary class=session-pilot-summary tabindex=-1></p>
       <button id=sessionPilotCheckoutOpen class=session-pilot-open type=button>수업 마무리 체크</button>
     </div>
     <form id=sessionPilotCheckout class=session-pilot-form novalidate hidden>
@@ -71,7 +71,7 @@
       <input id=sessionPilotNextRefs class=session-pilot-input maxlength=60 autocomplete=off placeholder="예: 12, 15">
       <button id=sessionPilotCheckoutSubmit class=session-pilot-submit type=submit>마무리 저장</button>
     </form>
-    <p id=sessionPilotStatus class=session-pilot-status role=status aria-live=polite></p>
+    <p id=sessionPilotStatus class=session-pilot-status role=status aria-live=polite tabindex=-1></p>
   </section>
   <section id=todayPlan class=today-plan-card aria-labelledby=todayPlanTitle>
     <h2 id=todayPlanTitle tabindex=-1>오늘 학습 순서</h2>
