@@ -126,4 +126,5 @@ export const OPS_MIGRATIONS = [
   '20261115050000_recurring_schedules_operations_tick.sql',
   '20261115060000_learning_plan_autogeneration.sql',
   '20261115070000_learning_device_sessions.sql',
+  '20261116000000_session_pilot.sql',
 ];

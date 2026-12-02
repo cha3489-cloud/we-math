@@ -116,6 +116,27 @@
         <section aria-labelledby=todayOpsTemplatesTitle><h4 id=todayOpsTemplatesTitle>학부모 알림 템플릿 승인</h4><p class=meta>승인한 템플릿만 자동 발송 대기열에 들어갑니다. 실제 카카오 발송은 아직 연결되지 않았으며 테스트(dry-run)로만 처리됩니다.</p><ul id=todayOpsTemplates class=today-ops-plan-items></ul></section>
       </details>
     </section>
+  <section id=sessionPilotSection class=session-pilot-admin aria-labelledby=sessionPilotAdminTitle>
+      <div class=action-heading><div><p class=eyebrow>PILOT · 2 WEEKS</p><h3 id=sessionPilotAdminTitle>수업 개입 대기열</h3><p class=meta>학생 수업 체크(시범 운영, 기본 꺼짐)를 개입 우선순위대로 보여 줍니다. 이 기록은 학습계획 완료 확인·새 진도 승인을 대신하지 않습니다.</p></div><button id=sessionPilotRefresh type=button class="secondary small">새로고침</button></div>
+      <label class=session-pilot-toggle><input id=sessionPilotEnabled type=checkbox role=switch aria-describedby=sessionPilotToggleHelp><span>수업 체크 시범 운영</span></label>
+      <p id=sessionPilotToggleHelp class=meta>켜면 학생 태블릿에 수업 시작·마무리 체크가 나타납니다. 끄면 새 체크는 받지 않습니다.</p>
+      <p id=sessionPilotAdminNotice class=attendance-backend-notice role=status hidden>수업 체크 DB 적용 전입니다. 기존 화면은 그대로 사용할 수 있습니다.</p>
+      <p id=sessionPilotAdminError class=error role=alert></p>
+      <p id=sessionPilotAdminResult role=status aria-live=polite></p>
+      <ol id=sessionPilotQueue class="cards session-pilot-queue" aria-label="수업 개입 대기열"></ol>
+      <p id=sessionPilotQueueEmpty class=meta hidden>오늘 수업 체크를 한 학생이 없습니다.</p>
+      <form id=sessionPilotInterventionForm class="panel session-pilot-intervention" hidden novalidate aria-labelledby=sessionPilotInterventionTitle>
+        <h4 id=sessionPilotInterventionTitle tabindex=-1></h4>
+        <label>실제 진행<input id=sessionPilotActualProgress maxlength=200 autocomplete=off></label>
+        <fieldset class=session-pilot-admin-choices><legend>막힌 곳</legend><label><input type=radio name=sessionPilotBlocked value=none checked>막힘 없음</label><label><input type=radio name=sessionPilotBlocked value=condition>조건</label><label><input type=radio name=sessionPilotBlocked value=concept>개념</label></fieldset>
+        <label>막힌 조건·개념 메모<input id=sessionPilotBlockedNote maxlength=300 autocomplete=off></label>
+        <fieldset class=session-pilot-admin-choices><legend>재풀이 결과</legend><label><input type=radio name=sessionPilotRedo value=not_checked checked>확인 안 함</label><label><input type=radio name=sessionPilotRedo value=success>성공</label><label><input type=radio name=sessionPilotRedo value=needs_help>도움 필요</label></fieldset>
+        <label>다음 시간 첫 행동<input id=sessionPilotNextFirstAction maxlength=200 autocomplete=off></label>
+        <label>확정 숙제<input id=sessionPilotConfirmedHomework maxlength=300 autocomplete=off></label>
+        <div class=attendance-actions><button id=sessionPilotInterventionSubmit type=submit>기록 저장</button><button id=sessionPilotInterventionCancel type=button class=secondary>닫기</button></div>
+      </form>
+      <details id=sessionPilotMetricsPanel class=today-ops-setup><summary>시범 지표 (최근 14일 · 집계만)</summary><dl id=sessionPilotMetrics class=session-pilot-metrics></dl><p class=meta>학생 이름·번호 없이 집계 수치만 표시합니다.</p></details>
+    </section>
   <section class="workspace-header"><div><p class="portal-kicker">TODAY'S WORKSPACE</p><h1>오늘 확인할 학생</h1><p>검토할 제출과 후속 조치가 필요한 학생을 한눈에 확인합니다.</p></div><div class="admin-stats"><button id=statPrincipalCheck type=button class=admin-stat><span id=principalCheckCount>0</span><small>원장 확인 필요</small></button><button id=statSubmitted type=button class=admin-stat><span id=queueCount>0</span><small>검토 대기</small></button><button id=statRevision type=button class=admin-stat><span id=revisionCount>0</span><small>수정 대기</small></button><button id=statOverdue type=button class=admin-stat><span id=overdueCount>0</span><small>미제출 지연</small></button><button id=statQuestions type=button class=admin-stat><span id=questionCount>0</span><small>질문 미답변</small></button></div></section>
   <section id=adminTodayFlow class=admin-today-flow aria-labelledby=adminTodayFlowTitle><div><p class=eyebrow>ONE-TAP ROUTINE</p><h2 id=adminTodayFlowTitle>오늘 운영 동선</h2><p class=meta>수업 전에는 이 순서대로만 눌러도 필요한 화면으로 이동합니다.</p></div><div class=today-flow-grid><button id=todayFlowReview type=button class=today-flow-card><span>1. 제출 검토</span><strong id=todayFlowReviewCount>0건</strong><small>가장 오래된 제출부터 처리</small></button><button id=todayFlowManage type=button class=today-flow-card><span>2. 학생별 상태</span><strong id=todayFlowManageCount>후속 0건 · 학생 0명</strong><small>수정·미제출·원장확인 묶어보기</small></button><button id=todayFlowQuestions type=button class=today-flow-card><span>3. 질문 답변</span><strong id=todayFlowQuestionsCount>0건</strong><small>미답변 질문만 먼저 확인</small></button></div></section>
       </section>

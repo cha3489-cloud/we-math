@@ -20,6 +20,7 @@ import { validateInternalNote } from './admin-internal-notes.js';
 import { activateAdminView, bindAdminShell, createAdminNavigationGate, studentSearchMatches } from './admin-shell.js';
 import { areAttendanceBackendErrorsMissing, attendanceNextAction, isAttendanceBackendMissing } from './attendance.js';
 import { bindTodayOperations } from './kiosk-operations.js';
+import { bindSessionPilotAdmin } from './session-pilot-admin.js';
 import calendarData from './school-calendar-data.json';
 import { bindSchoolCalendar } from './school-calendar.js';
 import { bindStudentRegistry } from './student-registry.js';
@@ -77,6 +78,19 @@ function refreshTodayOperations(navigation) {
   }
   return todayOperations.refresh();
 }
+// 수업 개입 대기열(시범 운영, 기본 꺼짐): 대시보드 탭에서만 읽고, 같은 내비게이션 게이트를 쓴다.
+let sessionPilotAdmin = null;
+let sessionPilotNavigation = null;
+function refreshSessionPilot(navigation) {
+  sessionPilotNavigation = navigation;
+  if (!sessionPilotAdmin) {
+    sessionPilotAdmin = bindSessionPilotAdmin(document, {
+      client: supabase,
+      isCurrent: () => isCurrentAdminNavigation(sessionPilotNavigation),
+    });
+  }
+  return sessionPilotAdmin.refresh();
+}
 function updateTodayFlow() {
   byId('todayFlowReviewCount').textContent = String(operationsSummary.counts.submitted) + '건';
   byId('todayFlowManageCount').textContent = '후속 ' + operationsSummary.actionItems.length + '건 · 학생 ' + operationsSummary.studentItems.length + '명';
@@ -99,7 +113,7 @@ async function switchTab(tab, target = '') {
   byId('tabManage').setAttribute('aria-pressed', String(manage));
   byId('tabQuestions').setAttribute('aria-pressed', String(questions));
   try {
-    if (dashboard) await refreshTodayOperations(navigation);
+    if (dashboard) await Promise.all([refreshTodayOperations(navigation), refreshSessionPilot(navigation)]);
     if (attendance) await loadAttendanceOperations(navigation);
     if (manage) await Promise.all([loadUsers(), loadWorkflows(), loadOperationsSummary()]);
     if (questions) await loadQuestionInbox();
@@ -1697,7 +1711,7 @@ byId('pinChangeForm').addEventListener('submit', async (event) => {
 // Tear down realtime channels and polling before the admin session ends.
 // The DOM bindings stay attached, so the instance is not re-created after teardown; both
 // callers end the page (logout reloads, non-bfcache pagehide unloads).
-function teardownTodayOperations() { todayOperations?.destroy(); }
+function teardownTodayOperations() { todayOperations?.destroy(); sessionPilotAdmin?.destroy(); }
 // One-time attendance numbers never survive navigation, logout or any pagehide (bfcache included).
 function clearAttendanceSecrets() {
   studentRegistry.clearSecret();

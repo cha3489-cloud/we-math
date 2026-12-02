@@ -469,3 +469,29 @@ body.tablet-app{
 .plan-item-state { font-size: .9rem; color: #1d6b5f; font-weight: 700; }
 .plan-item-submit { justify-self: start; min-height: 44px; padding: 0 16px; border-radius: 10px; }
 .plan-item-submit:disabled { opacity: .5; }
+
+/* ── 수업 체크(파일럿) ─────────────────────────────────────────────── */
+.session-pilot { margin: 16px 0; padding: 18px; border-radius: 18px; background: #fff; box-shadow: 0 6px 18px rgba(23, 63, 58, .08); overflow-wrap: anywhere; min-width: 0; }
+.session-pilot h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.session-pilot h2:focus-visible { outline: 3px solid #173f3a; outline-offset: 3px; }
+.session-pilot-hint { margin: 0 0 8px; color: #4b5d5a; }
+.session-pilot-form { display: grid; gap: 12px; min-width: 0; }
+.session-pilot-group { margin: 0; padding: 0; border: 0; min-width: 0; }
+.session-pilot-group legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
+.session-pilot-options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.session-pilot-chip { position: relative; display: inline-flex; flex: 1 1 auto; min-width: 0; min-height: 48px; }
+.session-pilot-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.session-pilot-chip span { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; padding: 0 14px; border: 2px solid #c9d6d3; border-radius: 12px; background: #f6faf9; text-align: center; }
+.session-pilot-chip input:checked + span { border-color: #173f3a; background: #173f3a; color: #fff; font-weight: 700; }
+.session-pilot-chip input:focus-visible + span { outline: 3px solid #f0a020; outline-offset: 2px; }
+.session-pilot-refs { font-weight: 700; }
+.session-pilot-input { box-sizing: border-box; width: 100%; max-width: 100%; min-height: 48px; padding: 0 12px; border: 2px solid #c9d6d3; border-radius: 12px; font-size: 1rem; }
+.session-pilot-submit { min-height: 48px; padding: 0 18px; border-radius: 12px; font-weight: 700; }
+.session-pilot-open { min-height: 44px; padding: 0 16px; border-radius: 10px; }
+.session-pilot-summary { margin: 0 0 8px; }
+.session-pilot-status { margin: 8px 0 0; min-height: 1.2em; }
+@media (max-width: 400px) {
+  .session-pilot { padding: 14px; }
+  .session-pilot-chip { flex: 1 1 100%; }
+  .session-pilot-submit, .session-pilot-open { width: 100%; }
+}

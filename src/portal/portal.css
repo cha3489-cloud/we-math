@@ -351,3 +351,28 @@ body.admin-authenticated::before,body.admin-authenticated::after{display:none}
 .today-ops-device.device-kind-learning-plan { border-left: 3px solid #0369a1; padding-left: 6px; }
 #todayOpsDeviceAssignSelect { max-width: 100%; }
 .today-ops-template-body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: inherit; }
+
+/* ── 수업 개입 대기열(시범) ─────────────────────────────────────────── */
+.session-pilot-admin{margin:20px 0;padding:18px;border-radius:18px;background:#fff;box-shadow:0 6px 18px rgba(23,63,58,.08);overflow-wrap:anywhere;min-width:0}
+.session-pilot-toggle{display:inline-flex;align-items:center;gap:10px;min-height:44px;font-weight:700;cursor:pointer}
+.session-pilot-toggle input{width:22px;height:22px}
+.session-pilot-queue{list-style:none;margin:12px 0;padding:0;display:grid;gap:10px}
+.session-pilot-card{display:grid;gap:6px;min-width:0}
+.session-pilot-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.session-pilot-priority,.session-pilot-state{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.85rem;background:#eef3f2}
+.session-pilot-urgent .session-pilot-priority{background:#fde3e1;color:#8a1c12;font-weight:700}
+.session-pilot-stuck_problem .session-pilot-priority{background:#fff1d6;color:#7a4b00}
+.session-pilot-current,.session-pilot-action{margin:0}
+.session-pilot-action{font-weight:700}
+.session-pilot-record{min-height:44px;justify-self:start}
+.session-pilot-details summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+.session-pilot-details ul{margin:0;padding-left:18px}
+.session-pilot-intervention{display:grid;gap:10px;min-width:0}
+.session-pilot-intervention input:not([type=radio]){box-sizing:border-box;width:100%;max-width:100%;min-height:44px}
+.session-pilot-admin-choices{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:0;min-width:0}
+.session-pilot-admin-choices legend{font-weight:700;margin-bottom:4px}
+.session-pilot-admin-choices label{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;border:1px solid #c9d6d3;border-radius:10px}
+.session-pilot-admin :focus-visible{outline:3px solid #f0a020;outline-offset:2px}
+.session-pilot-metrics{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0}
+.session-pilot-metrics dd{margin:0}
+@media (max-width: 400px){.session-pilot-admin{padding:14px}.session-pilot-admin-choices label{flex:1 1 100%}.session-pilot-record{width:100%}.session-pilot-metrics{grid-template-columns:1fr}}
