@@ -52,8 +52,29 @@
     <a id=quickActionMathflat class=quick-action-card href="http://student.mathflat.com" target=_blank rel="noopener noreferrer"><span>2. 매쓰플랫 열기</span><strong>문제 풀기</strong><small>선생님이 정한 문제를 풉니다.</small></a>
     <a id=quickActionPlan class=quick-action-card href="#sections"><span>3. 오늘 과제</span><strong id=quickActionPlanCount>0건</strong><small>제출·질문할 과제를 확인해요.</small></a>
   </section>
+  <section id=sessionPilot class=session-pilot hidden aria-labelledby=sessionPilotTitle>
+    <h2 id=sessionPilotTitle tabindex=-1>수업 체크</h2>
+    <form id=sessionPilotCheckin class=session-pilot-form novalidate hidden>
+      <p class=session-pilot-hint>네 가지만 누르고 바로 시작해요.</p>
+      <div id=sessionPilotCheckinGroups></div>
+      <label class=session-pilot-refs for=sessionPilotRefs>막힌 문제 번호 <span class=optional>(선택)</span></label>
+      <input id=sessionPilotRefs class=session-pilot-input maxlength=60 autocomplete=off placeholder="예: 7, 12-3">
+      <button id=sessionPilotCheckinSubmit class=session-pilot-submit type=submit>체크하고 시작하기</button>
+    </form>
+    <div id=sessionPilotDone class=session-pilot-done hidden>
+      <p id=sessionPilotSummary class=session-pilot-summary tabindex=-1></p>
+      <button id=sessionPilotCheckoutOpen class=session-pilot-open type=button>수업 마무리 체크</button>
+    </div>
+    <form id=sessionPilotCheckout class=session-pilot-form novalidate hidden>
+      <div id=sessionPilotCheckoutGroups></div>
+      <label class=session-pilot-refs for=sessionPilotNextRefs>다음에 볼 문제 번호 <span class=optional>(선택)</span></label>
+      <input id=sessionPilotNextRefs class=session-pilot-input maxlength=60 autocomplete=off placeholder="예: 12, 15">
+      <button id=sessionPilotCheckoutSubmit class=session-pilot-submit type=submit>마무리 저장</button>
+    </form>
+    <p id=sessionPilotStatus class=session-pilot-status role=status aria-live=polite tabindex=-1></p>
+  </section>
   <section id=todayPlan class=today-plan-card aria-labelledby=todayPlanTitle>
-    <h2 id=todayPlanTitle>오늘 학습 순서</h2>
+    <h2 id=todayPlanTitle tabindex=-1>오늘 학습 순서</h2>
     <p id=todayPlanWarning class=today-plan-warning role=status></p>
     <ol id=todayPlanItems class=today-plan-items></ol>
     <p id=todayPlanStatus class=today-plan-status role=status></p>

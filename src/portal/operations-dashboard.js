@@ -191,21 +191,30 @@ export function mutationErrorCopy(error) {
 }
 
 // Latest-only refresh guard plus truthful mutation/refresh reporting.
+// refreshOutcome() resolves 'applied' when its data was applied and 'superseded' when a newer refresh
+// started meanwhile (its success or stale failure is not this caller's to report: the newer refresh
+// owns the screen); it throws only when it is still the latest refresh and the load failed.
+// refresh() keeps the boolean contract (true only when applied) for callers that need just that.
+export const REFRESH_APPLIED = 'applied';
+export const REFRESH_SUPERSEDED = 'superseded';
 export function createRefreshCoordinator(apply) {
   let latest = 0;
-  async function refresh(load) {
+  async function refreshOutcome(load) {
     latest += 1;
     const ticket = latest;
     let data;
     try {
       data = await load();
     } catch (error) {
-      if (ticket !== latest) return false;
+      if (ticket !== latest) return REFRESH_SUPERSEDED;
       throw error;
     }
-    if (ticket !== latest) return false;
+    if (ticket !== latest) return REFRESH_SUPERSEDED;
     apply(data);
-    return true;
+    return REFRESH_APPLIED;
+  }
+  async function refresh(load) {
+    return (await refreshOutcome(load)) === REFRESH_APPLIED;
   }
   async function mutate(run, load) {
     try {
@@ -220,5 +229,5 @@ export function createRefreshCoordinator(apply) {
       return { committed: true, refreshed: false, message: REFRESH_FAILED_COPY };
     }
   }
-  return { refresh, mutate, isLatest: (ticket) => ticket === latest };
+  return { refresh, refreshOutcome, mutate, isLatest: (ticket) => ticket === latest };
 }

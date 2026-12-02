@@ -5,6 +5,7 @@ import { invokeAuthenticated, isMissingFeedbackSourceColumn, supabase } from '..
 import { validateLoginInput, validatePin, authErrorMessage, createLatestRequestGate, STATUS_META, assignmentStatus, assessImageQuality } from '../portal/domain.js';
 import { currentUserOrNull, signIn, signOut } from '../auth.js';
 import { createLearningPlanController } from './learning-plan-view.js';
+import { createSessionPilotController } from './session-pilot-view.js';
 import {
   todaySections, todaySummary, totalAssignmentCount, dueLabel, applyKeypadInput, maskPin, greeting, dailyQuote, formatElapsedSeconds,
   assignmentDetail, submissionSummaryLabel, findAssignment,
@@ -761,6 +762,7 @@ async function loadToday(user) {
   renderToday(profile, currentAssignments);
   applyRoute();
   loadLearningPlan();
+  sessionPilot.load();
 }
 
 // 관리자 화면과 같은 daily_learning_plans 스냅샷을 서버 함수로만 읽는다.
@@ -771,6 +773,19 @@ const learningPlan = createLearningPlanController(document, {
   currentUser: () => currentUserId,
 });
 function loadLearningPlan() { return learningPlan.load(); }
+
+// 수업 체크(파일럿, 기본 꺼짐): 켜져 있을 때만 서버가 enabled 를 돌려준다. 체크인 뒤에는
+// 기존 오늘 학습 순서와 매쓰플랫으로 그대로 이어진다. 학생 식별은 로그인 세션(auth UUID)만 쓴다.
+const sessionPilot = createSessionPilotController(document, {
+  loadToday: () => supabase.rpc('student_session_pilot_today'),
+  submitCheckin: (args) => supabase.rpc('student_submit_session_checkin', args),
+  submitCheckout: (args) => supabase.rpc('student_submit_session_checkout', args),
+  currentUser: () => currentUserId,
+  onContinue: () => {
+    loadLearningPlan();
+    requestAnimationFrame(() => byId('todayPlanTitle').focus({ preventScroll: false }));
+  },
+});
 
 // 로그인된 상태에서만 hash 경로를 해석한다. 없는 과제를 가리키면 오늘 화면으로 되돌린다.
 function applyRoute() {
@@ -1011,6 +1026,7 @@ byId('pinChangeForm').addEventListener('submit', async (event) => {
 byId('logout').addEventListener('click', async () => {
   // Invalidate in-flight plan reads/submits and remove prior-student content before any await.
   learningPlan.reset();
+  sessionPilot.reset();
   currentAssignments = [];
   currentUserId = null;
   currentDetailId = null;
