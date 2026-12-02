@@ -1,7 +1,10 @@
 /* 적용 경로: src/tablet/tablet.css (태블릿 전용 스타일)
    portal.css를 재사용하지 않는다. 태블릿은 터치 타깃과 글자 크기 기준이 달라
    공유하면 데스크톱 포털과 서로를 제약하게 된다. */
-@import url('https://fonts.googleapis.com/earlyaccess/nanumsquare.css');
+@font-face{font-family:'IBM Plex Sans KR';src:url('/portal/fonts/ibm-plex-sans-kr-400.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap;}
+@font-face{font-family:'IBM Plex Sans KR';src:url('/portal/fonts/ibm-plex-sans-kr-500.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap;}
+@font-face{font-family:'IBM Plex Sans KR';src:url('/portal/fonts/ibm-plex-sans-kr-600.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap;}
+@font-face{font-family:'IBM Plex Sans KR';src:url('/portal/fonts/ibm-plex-sans-kr-700.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap;}
 
 :root{
   --ink:#17211f;
@@ -28,7 +31,7 @@ body.tablet-app{
   margin:0;
   background:var(--cream);
   color:var(--ink);
-  font-family:'NanumSquare','Malgun Gothic',sans-serif;
+  font-family:'IBM Plex Sans KR','Malgun Gothic',sans-serif;
   font-size:var(--text-base);
   line-height:1.6;
 }

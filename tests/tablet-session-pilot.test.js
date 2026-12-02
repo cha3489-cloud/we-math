@@ -246,6 +246,12 @@ describe('tablet wiring and layout markers', () => {
     expect(logout.indexOf('sessionPilot.reset()')).toBeLessThan(logout.indexOf('await signOut()'));
   });
 
+  it('uses a deterministic self-hosted Korean font for the pilot UI', () => {
+    expect(css).toMatch(/@font-face\s*\{[^}]*font-family:\s*'IBM Plex Sans KR'[^}]*url\('\/portal\/fonts\/ibm-plex-sans-kr-400\.woff2'\)/);
+    expect(css).not.toMatch(/fonts\.googleapis|fonts\.gstatic|cdn\./);
+    expect(css).toContain("font-family:'IBM Plex Sans KR'");
+  });
+
   it('keeps 44px+ touch targets, visible keyboard focus and no horizontal overflow at 375px', () => {
     expect(css).toMatch(/\.session-pilot-chip\s*\{[^}]*min-height:\s*48px/);
     expect(css).toMatch(/\.session-pilot-submit\s*\{[^}]*min-height:\s*48px/);
