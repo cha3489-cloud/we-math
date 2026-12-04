@@ -28,6 +28,7 @@ jobs:
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: tcpitbsrfouwmfkkdqhg
+      NOTION_CONSULTATION_DATABASE_ID: 4aa1bec497ad83f3b4e801445090b75f
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,6 +63,10 @@ jobs:
           done
           echo "Project did not become healthy before timeout" >&2
           exit 1
+      - name: Point consultation intake at the 11-template database
+        run: |
+          npx supabase secrets set NOTION_CONSULTATION_DATABASE_ID="$NOTION_CONSULTATION_DATABASE_ID" \
+            --project-ref "$SUPABASE_PROJECT_REF"
       - name: Deploy consultation-intake
         run: |
           npx supabase functions deploy consultation-intake \
