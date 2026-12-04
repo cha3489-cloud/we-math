@@ -21,15 +21,29 @@ describe('consultation form UI', () => {
     expect(consultation).toContain('href="/"');
   });
 
-  it('offers a saved 15-question habit diagnostic and clearly marks Kakao consultation as unavailable until launch', () => {
+  it('offers a saved 15-question habit diagnostic and the verified official Kakao chat', () => {
     const html = read('consultation/index.html');
+    const landing = read('index.html');
+    const chatUrl = 'https://pf.kakao.com/_xgxhDxeX/chat';
+
     expect(html).toContain('id="consultation-paths"');
     expect(html).toContain('id="openMathCheck"');
     expect(html).toContain('수학 공부 습관 진단');
     expect(html).toContain('15개 질문');
     expect(html).toContain('카카오톡 채널 상담');
-    expect(html).toContain('채널 준비 중');
-    expect(html).not.toMatch(/href="https:\/\/pf[.]kakao[.]com\//);
+    expect(html).toContain(`href="${chatUrl}"`);
+    expect(html).toContain('target="_blank" rel="noopener noreferrer"');
+    expect(html).not.toMatch(/채널 준비 중|채널 개설 후/);
+
+    const kakaoLinks = [...`${landing}\n${html}`.matchAll(/<a\b([^>]*href="https:\/\/pf[.]kakao[.]com\/_xgxhDxeX\/chat"[^>]*)>/g)];
+    expect(kakaoLinks).toHaveLength(4);
+    for (const [, attributes] of kakaoLinks) {
+      expect(attributes).toContain('target="_blank"');
+      expect(attributes).toContain('rel="noopener noreferrer"');
+      expect(attributes).toContain('aria-label="카카오톡 채널에서 상담 시작하기 (새 창)"');
+    }
+    expect(landing).toContain('<span aria-hidden="true">톡</span>');
+    expect(landing).not.toMatch(/카카오톡 @시퀀스수학 · 채널 준비 중|채널 개설 후/);
     expect(html).toContain('id="mathCheckDialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('id="habitDiagnosticWidget"');
