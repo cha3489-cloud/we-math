@@ -102,31 +102,43 @@ export function validateConsultationInput(input: ConsultationInput): ValidatedCo
 }
 
 const richText = (content: string) => content ? [{ text: { content } }] : [];
+const heading = (content: string) => ({
+  object: 'block', type: 'heading_2', heading_2: { rich_text: richText(content) },
+});
+const paragraph = (content: string) => ({
+  object: 'block', type: 'paragraph', paragraph: { rich_text: richText(content) },
+});
 
 export const submissionMarker = (submissionId: string) => `[홈페이지 접수 ID: ${submissionId}]`;
 
 export function buildNotionPage(databaseId: string, input: ValidatedConsultation) {
+  const contactTimes = input.contactTimes.map((name) => name === '주말' ? '주말만 가능' : name);
+  const detail = [
+    `학년: ${input.grade}`,
+    `기존 학습 형태: ${input.learningType}`,
+    `어려움: ${input.difficulties.join(', ')}`,
+    `학습 습관: ${input.studyHabit}`,
+    `학습 목표: ${input.learningGoal}`,
+    input.message ? `추가 문의: ${input.message}` : '',
+    `연락 가능 시간: ${contactTimes.join(', ') || '미지정'}`,
+  ].filter(Boolean).join('\n');
   return {
     parent: { database_id: databaseId },
     properties: {
-      '상담 기록명': { title: richText(`홈페이지 · ${input.studentName} · ${input.grade}`) },
-      '학생 이름': { rich_text: richText(input.studentName) },
-      '학부모 연락처': { phone_number: input.parentPhone },
-      '학년': { select: { name: input.grade } },
-      '기존 학습 형태': { rich_text: richText(input.learningType) },
-      '어려움의 종류': { multi_select: input.difficulties.map((name) => ({ name })) },
-      '규칙적 학습 습관': { select: { name: input.studyHabit } },
-      '학습 목표': { rich_text: richText(input.learningGoal) },
-      '추가 문의': {
-        rich_text: richText([input.message, submissionMarker(input.submissionId)].filter(Boolean).join('\n\n')),
-      },
-      '연락 가능 시간': { multi_select: input.contactTimes.map((name) => ({ name })) },
-      '상담 유형': { select: { name: '신규 문의' } },
-      '상담 상태': { select: { name: '예정' } },
-      '처리 단계': { select: { name: '신규 접수' } },
-      '접수 경로': { select: { name: '홈페이지' } },
-      '개인정보 동의': { checkbox: true },
+      '이름': { title: richText(input.studentName) },
+      '학부모연락처': { phone_number: input.parentPhone },
+      '간단 전화상담이 가능한 시간': { multi_select: contactTimes.map((name) => ({ name })) },
+      '접수유형': { select: { name: '온라인 상담' } },
+      '학생학년': { rich_text: richText(input.grade) },
+      '처리상태': { select: { name: '신규접수' } },
+      '개인정보동의': { checkbox: true },
+      '홈페이지접수ID': { rich_text: richText(submissionMarker(input.submissionId)) },
     },
+    children: [
+      heading('홈페이지 상담 접수'),
+      paragraph(detail),
+      paragraph(submissionMarker(input.submissionId)),
+    ],
   };
 }
 
@@ -166,12 +178,6 @@ const habitDomainKeys = ['concept', 'repeat', 'wrong', 'self', 'routine'] as con
 const habitDomainLabels = {
   concept: '개념 이해', repeat: '반복·복습', wrong: '오답 관리', self: '스스로 푸는 힘', routine: '학습 루틴',
 };
-const notionGrade: Record<string, string> = {
-  초4: '초등 고학년 (4–6학년)', 초5: '초등 고학년 (4–6학년)', 초6: '초등 고학년 (4–6학년)',
-  중1: '중학교 1학년', 중2: '중학교 2학년', 중3: '중학교 3학년',
-  고1: '고등학교 1학년', 고2: '고등학교 2학년', 고3: '고등학교 3학년 (수능)',
-};
-
 export function evaluateHabitDiagnostic(answers: Array<number | 'u'>) {
   const raw = { concept: 0, repeat: 0, wrong: 0, self: 0, routine: 0 };
   let unknown = 0;
@@ -247,27 +253,24 @@ export function buildHabitDiagnosticNotionPage(databaseId: string, input: Valida
     `응답: ${answerLine}`,
     submissionMarker(input.submissionId),
   ].join('\n');
-  const difficultyMap = { concept: '개념 이해', repeat: '학습 습관', wrong: '풀이 습관', self: '풀이 습관', routine: '학습 습관' };
-  const difficulties = [...new Set(result.weak.map((key) => difficultyMap[key]))];
-  const habit = result.total >= 80 ? '있음' : result.total >= 60 ? '부분적으로 있음' : '없음';
   return {
     parent: { database_id: databaseId },
     properties: {
-      '상담 기록명': { title: richText(`습관진단 · ${input.studentName} · ${input.grade}`) },
-      '학생 이름': { rich_text: richText(input.studentName) },
-      '학부모 연락처': { phone_number: input.parentPhone },
-      '학년': { select: { name: notionGrade[input.grade] } },
-      '기존 학습 형태': { rich_text: richText('수학 공부 습관 진단') },
-      '어려움의 종류': { multi_select: difficulties.map((name) => ({ name })) },
-      '규칙적 학습 습관': { select: { name: habit } },
-      '학습 목표': { rich_text: richText('수학 공부 습관 진단 결과를 바탕으로 상담 희망') },
-      '추가 문의': { rich_text: richText(detail) },
-      '연락 가능 시간': { multi_select: [] },
-      '상담 유형': { select: { name: '신규 문의' } },
-      '상담 상태': { select: { name: '예정' } },
-      '처리 단계': { select: { name: '신규 접수' } },
-      '접수 경로': { select: { name: '홈페이지' } },
-      '개인정보 동의': { checkbox: true },
+      '이름': { title: richText(input.studentName) },
+      '학부모연락처': { phone_number: input.parentPhone },
+      '접수유형': { select: { name: '학습습관 진단' } },
+      '학생학년': { rich_text: richText(input.grade) },
+      '처리상태': { select: { name: '신규접수' } },
+      '응답구분': { select: { name: input.respondent === 'parent' ? '학부모' : '학생' } },
+      '진단총점': { number: result.total },
+      '개인정보동의': { checkbox: true },
+      '마케팅동의': { checkbox: input.marketingConsent },
+      '법정대리인동의': { checkbox: input.guardianConsent },
+      '홈페이지접수ID': { rich_text: richText(submissionMarker(input.submissionId)) },
     },
+    children: [
+      heading('학습습관 진단 결과'),
+      paragraph(detail),
+    ],
   };
 }

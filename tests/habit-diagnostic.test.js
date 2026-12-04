@@ -71,15 +71,22 @@ describe('15-question habit diagnostic intake', () => {
     expect(validateHabitDiagnosticInput({ ...under14, guardianConsent: true }).guardianConsent).toBe(true);
   });
 
-  it('maps the result and all answers into the existing Notion consultation database', () => {
+  it('maps the result and all answers into the 11-template consultation database contract', () => {
     const input = validateHabitDiagnosticInput(validInput);
     const page = buildHabitDiagnosticNotionPage('db-id', input);
-    const detail = page.properties['추가 문의'].rich_text[0].text.content;
+    const detail = JSON.stringify(page.children);
     expect(page.parent).toEqual({ database_id: 'db-id' });
-    expect(page.properties['상담 기록명'].title[0].text.content).toContain('습관진단');
-    expect(page.properties['학생 이름'].rich_text[0].text.content).toBe('김학생');
-    expect(page.properties['학년'].select.name).toBe('중학교 2학년');
-    expect(page.properties['접수 경로'].select.name).toBe('홈페이지');
+    expect(page.properties['이름'].title[0].text.content).toBe('김학생');
+    expect(page.properties['학부모연락처'].phone_number).toBe('01012345678');
+    expect(page.properties['학생학년'].rich_text[0].text.content).toBe('중2');
+    expect(page.properties['접수유형'].select.name).toBe('학습습관 진단');
+    expect(page.properties['처리상태'].select.name).toBe('신규접수');
+    expect(page.properties['응답구분'].select.name).toBe('학부모');
+    expect(page.properties['진단총점'].number).toBe(82);
+    expect(page.properties['개인정보동의'].checkbox).toBe(true);
+    expect(page.properties['마케팅동의'].checkbox).toBe(false);
+    expect(page.properties['법정대리인동의'].checkbox).toBe(false);
+    expect(page.properties['홈페이지접수ID'].rich_text[0].text.content).toContain(validInput.submissionId);
     expect(detail).toContain('반복 설계형');
     expect(detail).toContain('문항 버전: habit-v3');
     expect(detail).toContain('반복·복습 67');

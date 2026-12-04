@@ -128,7 +128,7 @@ async function findNotionPageBySubmission(
     body: JSON.stringify({
       page_size: 1,
       filter: {
-        property: '추가 문의',
+        property: '홈페이지접수ID',
         rich_text: { contains: submissionMarker(submissionId) },
       },
     }),
