@@ -128,6 +128,35 @@ describe('math habit diagnostic', () => {
     vi.useRealTimers();
   });
 
+  it('drops a submission id the server reports as bound to other content (409 conflict)', async () => {
+    vi.useFakeTimers();
+    const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+    globalThis.crypto.randomUUID.mockImplementation(() => ids.shift());
+    const conflict = { context: { clone: () => ({ json: async () => ({ conflict: true }) }) } };
+    supabase.functions.invoke.mockResolvedValueOnce({ data: null, error: conflict });
+    const dialog = document.getElementById('mathCheckDialog');
+    dialog.showModal = vi.fn(() => dialog.setAttribute('open', ''));
+    initMathLearningCheck();
+    document.getElementById('openMathCheck').click();
+    document.querySelector('[data-action="setup"]').click();
+    document.querySelector('[data-respondent="parent"]').click();
+    document.querySelector('[data-grade="중2"]').click();
+    document.querySelector('[data-action="questions"]').click();
+    for (let index = 0; index < 15; index += 1) {
+      document.querySelector('[data-answer="3"]').click();
+      await vi.advanceTimersByTimeAsync(130);
+    }
+    document.getElementById('habitStudentName').value = '테스트학생';
+    document.getElementById('habitParentPhone').value = '010-1234-5678';
+    document.getElementById('habitPrivacy').checked = true;
+    document.getElementById('habitContactForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(supabase.functions.invoke.mock.calls[0][1].body.submissionId).toBe('11111111-1111-4111-8111-111111111111');
+    expect(sessionStorage.getItem('sequence-habit-diagnostic-submission-id')).toBe('22222222-2222-4222-8222-222222222222');
+    expect(document.getElementById('habitSubmitError').textContent).toContain('다시 저장');
+    vi.useRealTimers();
+  });
+
   it('cancels a pending auto-advance when an answer is changed quickly', async () => {
     vi.useFakeTimers();
     const dialog = document.getElementById('mathCheckDialog');

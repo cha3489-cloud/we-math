@@ -79,16 +79,24 @@ describe('consultation form UI', () => {
     expect(source).toContain('submitButton.disabled = true');
     expect(source).toContain('form.reset();');
     expect(source).toContain('AbortSignal.timeout(15_000)');
-    expect(source).toContain('|| crypto.randomUUID()');
     expect(source).toContain("sessionStorage.getItem(submissionStorageKey)");
-    expect(source).toContain('sessionStorage.setItem(submissionStorageKey, submissionId)');
-    expect(source).toContain('submissionId,');
-    expect(source.indexOf('form.reset();')).toBeLessThan(source.lastIndexOf('submissionId = crypto.randomUUID();'));
+    expect(source).toContain('sessionStorage.setItem(submissionStorageKey, pending.id)');
+    expect(source.indexOf('form.reset();')).toBeLessThan(source.indexOf('sessionStorage.removeItem(submissionStorageKey)'));
     expect(source.indexOf('if (error) throw error')).toBeLessThan(source.indexOf('form.reset();'));
     expect(source).toContain('catch (error)');
     expect(source).toContain('접수되지 않았습니다');
     expect(source).toContain('문자를 남겨주세요');
     expect(source).not.toContain('전화 상담도 가능합니다');
+  });
+
+  it('reuses a submission id only for identical content and rotates it on a ledger conflict', () => {
+    const source = read('src/main.js');
+    expect(source).toContain("import { requestIdFor } from './request-id.js'");
+    expect(source).toMatch(/pending = requestIdFor\(pending, content, \(\) => crypto\.randomUUID\(\)\)/);
+    expect(source).toContain('submissionId: pending.id');
+    // A 409 that says the id was used for different content gets a fresh id and a clear message.
+    expect(source).toMatch(/conflict === true[\s\S]{0,200}pending = null/);
+    expect(source).toContain('내용이 변경되어');
   });
 
   it('offers contact times only from 1pm onward', () => {

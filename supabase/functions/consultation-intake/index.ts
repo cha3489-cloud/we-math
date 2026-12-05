@@ -1,5 +1,10 @@
 import {
+  admissionLedgerPayload,
   buildHabitDiagnosticNotionPage,
+  consultationPayloadFingerprint,
+  isAdmissionLedgerConflict,
+  isMissingAdmissionLedger,
+  isMissingBoundClaim,
   buildNotionPage,
   submissionMarker,
   validateHabitDiagnosticInput,
@@ -7,6 +12,7 @@ import {
   type ValidatedHabitDiagnostic,
   type ValidatedConsultation,
 } from './domain.ts';
+import { claimConsultationIntake } from './claim-flow.ts';
 import { isAllowedOrigin, productionOrigin } from '../_shared/origin.ts';
 
 const notionUrl = 'https://api.notion.com/v1/pages';
@@ -50,8 +56,53 @@ async function callRpc(name: string, body: Record<string, unknown>) {
   return await rpcResponse.json();
 }
 
+// Records the validated consultation in the admin admissions ledger (after the payload-bound
+// claim, before Notion). Idempotent by submission id for the identical payload; a reused id with
+// different content is reported as 'ledger_conflict' (HTTP 409 from the recorder). Only the exact
+// "recorder RPC does not exist yet" response is tolerated (migration not applied); any other
+// failure stops the submission so nothing reaches Notion without the server-side record.
+async function recordAdmissionInquiry(input: ValidatedConsultation) {
+  const { url, serviceRoleKey } = supabaseConfiguration();
+  const rpcResponse = await fetch(`${url}/rest/v1/rpc/service_record_admission_inquiry`, {
+    method: 'POST',
+    headers: {
+      'apikey': serviceRoleKey,
+      'authorization': `Bearer ${serviceRoleKey}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(admissionLedgerPayload(input)),
+    signal: AbortSignal.timeout(rpcTimeoutMs),
+  });
+  if (rpcResponse.ok) return await rpcResponse.json();
+  const errorBody = await rpcResponse.json().catch(() => null);
+  if (isMissingAdmissionLedger(rpcResponse.status, errorBody)) return 'ledger_missing';
+  if (isAdmissionLedgerConflict(rpcResponse.status, errorBody)) return 'ledger_conflict';
+  throw new Error(`service_record_admission_inquiry failed: ${rpcResponse.status}`);
+}
+
+// One-argument claim of the previous release; used only when the payload-bound claim is missing.
 async function claimSubmission(submissionId: string) {
   return await callRpc('claim_consultation_intake_submission', { p_submission_id: submissionId });
+}
+
+// Claim bound to the SHA-256 of the normalized validated payload. Only the exact "this (uuid, text)
+// claim does not exist" response reports { missing: true } (new Edge, old DB).
+async function claimBoundSubmission(submissionId: string, fingerprint: string) {
+  const { url, serviceRoleKey } = supabaseConfiguration();
+  const rpcResponse = await fetch(`${url}/rest/v1/rpc/claim_consultation_intake_submission`, {
+    method: 'POST',
+    headers: {
+      'apikey': serviceRoleKey,
+      'authorization': `Bearer ${serviceRoleKey}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ p_submission_id: submissionId, p_payload_fingerprint: fingerprint }),
+    signal: AbortSignal.timeout(rpcTimeoutMs),
+  });
+  if (rpcResponse.ok) return { state: await rpcResponse.json() as unknown };
+  const errorBody = await rpcResponse.json().catch(() => null);
+  if (isMissingBoundClaim(rpcResponse.status, errorBody)) return { missing: true as const };
+  throw new Error(`claim_consultation_intake_submission failed: ${rpcResponse.status}`);
 }
 
 async function completeSubmission(submissionId: string, notionPageId: string) {
@@ -183,18 +234,53 @@ Deno.serve(async (request) => {
     return response(origin, { error: '현재 접수가 원활하지 않습니다. 잠시 후 다시 시도해주세요.' }, 503);
   }
 
-  let claim: unknown;
-  try {
-    claim = await claimSubmission(input.submissionId);
-  } catch {
+  // Claim first, bound to the validated payload: a conflict (legacy id without fingerprint, or the
+  // same id with other content) returns before any admissions ledger row or Notion page is written.
+  const submissionInput = input;
+  const fingerprint = await consultationPayloadFingerprint(input);
+  const decision = await claimConsultationIntake({
+    submissionId: input.submissionId,
+    fingerprint,
+    // Habit diagnostics are not admissions inquiries; only the consultation form is recorded.
+    recordsLedger: !('answers' in input),
+  }, {
+    claimBound: claimBoundSubmission,
+    claimLegacy: claimSubmission,
+    recordLedger: async () => {
+      if ('answers' in submissionInput) return 'ledger_missing';
+      try {
+        const recorded = await recordAdmissionInquiry(submissionInput);
+        if (recorded === 'ledger_missing') {
+          console.warn('Admissions ledger is not migrated yet; consultation continues to Notion only');
+        }
+        return recorded;
+      } catch (error) {
+        console.error(
+          'Consultation admissions ledger record failed',
+          error instanceof Error ? error.message : 'unknown error',
+        );
+        throw error;
+      }
+    },
+    releaseClaim: failSubmission,
+  });
+  if (decision.kind === 'conflict') {
+    // Same submission id, different (or unverifiable legacy) content: never write mismatched data.
+    console.warn('Consultation submission id reused with different or unverifiable content');
+    return response(origin, {
+      error: '같은 신청 번호로 다른 내용이 이미 접수되었습니다. 페이지를 새로고침한 뒤 다시 신청해주세요.',
+      conflict: true,
+    }, 409);
+  }
+  if (decision.kind === 'completed') return response(origin, { ok: true, deduplicated: true }, 200);
+  if (decision.kind === 'pending') {
+    return response(origin, { error: '동일한 상담 신청을 처리 중입니다. 2분 후 다시 시도해주세요.' }, 409);
+  }
+  if (decision.kind !== 'proceed') {
     console.error('Consultation intake submission claim failed');
     return response(origin, { error: '현재 접수가 원활하지 않습니다. 잠시 후 다시 시도해주세요.' }, 503);
   }
-  if (claim === 'completed') return response(origin, { ok: true, deduplicated: true }, 200);
-  if (claim === 'pending') {
-    return response(origin, { error: '동일한 상담 신청을 처리 중입니다. 2분 후 다시 시도해주세요.' }, 409);
-  }
-  if (claim === 'reconcile') {
+  if (decision.claim === 'reconcile') {
     let existingPageId: string | null;
     try {
       existingPageId = await findNotionPageBySubmission(notionKey, databaseId, input.submissionId);
@@ -213,9 +299,6 @@ Deno.serve(async (request) => {
       }
       return response(origin, { ok: true, deduplicated: true, reconciled: true }, 200);
     }
-  } else if (claim !== 'claimed') {
-    console.error('Consultation intake submission claim returned an invalid state');
-    return response(origin, { error: '현재 접수가 원활하지 않습니다. 잠시 후 다시 시도해주세요.' }, 503);
   }
 
   let notionPageId: string;
