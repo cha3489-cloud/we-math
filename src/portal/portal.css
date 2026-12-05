@@ -411,3 +411,23 @@ body.admin-authenticated::before,body.admin-authenticated::after{display:none}
 .admissions-summary ul,.admissions-history{margin:0;padding-left:18px;font-size:13px}
 @media (max-width:1180px){.admissions-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.admissions-layout{grid-template-columns:1fr}}
 @media (max-width:640px){.admissions-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.admissions-info{grid-template-columns:1fr}.admissions-list{padding:8px}}
+
+/* 학생 360도 통합 상세 (학생 관리 > 상세) */
+.student-registry-layout{grid-template-columns:minmax(0,1fr) 440px}.student-registry-detail{max-height:calc(100vh - 32px);overflow:auto;overscroll-behavior:contain}
+.student-360{display:grid;gap:12px;margin:0 0 16px;padding-bottom:16px;border-bottom:1px solid var(--academy-line)}.student-360[hidden]{display:none}.student-360-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.student-360-head h3{margin:0;font-size:15px}
+.student-360-status{margin:0;color:#334155;font-size:12px;font-weight:600}.student-360-status:empty{display:none}
+.student-360 h4{margin:0 0 6px;font-size:13px;color:#0f172a}.student-360-name{margin:0 0 6px;font-size:15px;font-weight:800;overflow-wrap:anywhere}
+.student-360-facts{display:grid;grid-template-columns:88px minmax(0,1fr);gap:4px 10px;margin:0;font-size:12px}.student-360-facts dt{color:#64748b;font-weight:700}.student-360-facts dd{margin:0;color:#1e293b;overflow-wrap:anywhere}
+.student-360-enrollment{padding:10px;border:1px solid var(--academy-line);border-radius:10px;background:#f8fafc;margin-bottom:8px}.student-360-enrollment-title{margin:0;font-weight:700;font-size:13px}.student-360-enrollment-meta{margin:2px 0 6px;color:#64748b;font-size:11px}
+.student-360-slots{margin:0;padding-left:18px;font-size:12px}.student-360-slots .is-inactive{color:#94a3b8;text-decoration:line-through}
+.student-360-section>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;font-weight:700;font-size:13px;min-width:0;overflow-wrap:anywhere}
+.student-360-section>summary:focus-visible,.student-registry-edit-panel>summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:6px}
+.student-360 button{min-height:44px}
+.student-360-sections{display:grid;gap:6px}.student-360-sections[hidden]{display:none}
+.student-360-section{padding:4px 10px;border:1px solid var(--academy-line);border-radius:10px;background:#fff}.student-360-section[open]{padding-bottom:10px}.student-360-section [data-role=count]{color:#64748b;font-weight:600}
+.student-360-state,.student-360-note,.student-360-empty{margin:4px 0;color:#64748b;font-size:11px}.student-360-state:empty{display:none}.student-360-error{margin:4px 0;color:#b91c1c;font-size:12px;font-weight:600}.student-360-error:empty{display:none}
+.student-360-list{display:grid;gap:6px;margin:6px 0;padding:0;list-style:none}.student-360-item{padding:8px;border-radius:8px;background:#f8fafc}.student-360-item p{margin:0;font-size:12px;overflow-wrap:anywhere}.student-360-item-title{font-weight:700}.student-360-item-meta{color:#475569}
+.student-360-badge{display:inline-flex;padding:1px 6px;border-radius:999px;background:#e2e8f0;color:#334155;font-size:10px;font-weight:800}.student-360-badge.is-dry-run{background:#fef3c7;color:#92400e}
+.student-360-section [data-role=more]{width:100%;min-height:44px}.student-registry-edit-panel{margin:0 0 12px}.student-registry-edit-panel>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;font-size:13px}.student-registry-edit-panel[open]>summary{margin-bottom:10px}
+@media (max-width:900px){.student-registry-layout{grid-template-columns:1fr}.student-registry-detail{max-height:none;overflow:visible}.student-360-facts{grid-template-columns:76px minmax(0,1fr)}}
+@media (max-width:640px){.student-360-head{flex-wrap:wrap}.student-360-head button,#student360Retry{width:100%}.student-360-facts{grid-template-columns:1fr}.student-360-facts dd{margin-bottom:4px}.student-360-section{padding:4px 8px}}

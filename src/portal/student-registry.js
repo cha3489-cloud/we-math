@@ -98,6 +98,10 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   if (!rows) return null;
   const repository = options.repository || null;
   const issueAttendanceCode = typeof options.issueAttendanceCode === 'function' ? options.issueAttendanceCode : null;
+  // Optional read-only 360 view (student-360-detail.js). The edit form stays the same form, now in a
+  // secondary collapsed panel while a saved student is shown; create mode opens it and hides the view.
+  const detailView = options.detailView || null;
+  const editPanel = document.getElementById('studentRegistryEditPanel');
   const codeSection = document.getElementById('studentRegistryAttendanceCode');
   const issueCodeButton = document.getElementById('studentRegistryIssueCode');
   const codeSecret = document.getElementById('studentRegistryCodeSecret');
@@ -167,6 +171,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     state.selectedId = null;
     state.formMode = 'edit';
     detail.hidden = true;
+    detailView?.clear();
     clearCodeSecret();
     syncCodeSection();
   };
@@ -190,13 +195,16 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   const openDetail = (studentId) => {
     const student = state.students.find((entry) => entry.id === studentId);
     if (!student) return;
+    const sameStudent = state.selectedId === student.id && state.formMode === 'edit';
     state.selectedId = student.id;
     state.formMode = 'edit';
     detailName.textContent = `${student.name} · ${STUDENT_STATUS_LABELS[student.status] || student.status}`;
     testBadge.textContent = student.isTestData ? '가상 테스트 학생' : '운영 학생';
     populateForm(student);
     if (submitButton) submitButton.textContent = state.mode === 'persistent' ? '학생 정보 저장' : '테스트 정보 수정';
+    if (editPanel && !sameStudent) editPanel.open = false;
     detail.hidden = false;
+    detailView?.show(student, { mode: state.mode });
     clearCodeSecret();
     syncCodeSection();
   };
@@ -217,6 +225,8 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
       if (control) { control.value = ''; control.readOnly = true; }
     }
     if (submitButton) submitButton.textContent = '학생 등록';
+    if (editPanel) editPanel.open = true;
+    detailView?.hide();
     detail.hidden = false;
     clearCodeSecret();
     syncCodeSection();

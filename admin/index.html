@@ -233,6 +233,27 @@
       </section>
       <aside id=studentRegistryDetail class="operations-form-panel student-registry-detail" hidden>
         <div><p class=eyebrow>STUDENT DETAIL</p><h2 id=studentRegistryDetailName>학생 상세</h2><span id=studentRegistryTestBadge class=student-test-badge></span><p>학생 운영대장과 로그인 계정은 분리합니다.</p></div>
+        <section id=student360 class=student-360 aria-labelledby=student360Title>
+          <div class=student-360-head><h3 id=student360Title>학생 360도 통합 상세</h3><button id=student360Refresh type=button class="secondary small" hidden>새로고침</button></div>
+          <p id=student360Status class=student-360-status role=status aria-live=polite></p>
+          <button id=student360Retry type=button class="secondary small" hidden>다시 불러오기</button>
+          <div id=student360Current class=student-360-current></div>
+          <div id=student360Enrollments class=student-360-enrollments></div>
+          <div id=student360Sources class=student-360-sources></div>
+          <div id=student360Sections class=student-360-sections hidden>
+            <details class=student-360-section data-section=attendance><summary>출결·보강 <span data-role=count></span></summary><p data-role=state class=student-360-state></p><ol id=student360List-attendance data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-attendance hidden>더 보기</button></details>
+            <details class=student-360-section data-section=sessions><summary>수업기록 <span data-role=count></span></summary><p data-role=state class=student-360-state></p><ol id=student360List-sessions data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-sessions hidden>더 보기</button></details>
+            <details class=student-360-section data-section=plans><summary>학습 계획 <span data-role=count></span></summary><p data-role=state class=student-360-state></p><ol id=student360List-plans data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-plans hidden>더 보기</button></details>
+            <details class=student-360-section data-section=enrollments><summary>수강 이력 전체 <span data-role=count></span></summary><p class=student-360-note>지난·중지 수강을 포함한 모든 수강 기록과 반 시간표입니다.</p><p data-role=state class=student-360-state></p><ol id=student360List-enrollments data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-enrollments hidden>더 보기</button></details>
+            <details class=student-360-section data-section=assignments><summary>과제·최신 제출 <span data-role=count></span></summary><p data-role=state class=student-360-state></p><ol id=student360List-assignments data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-assignments hidden>더 보기</button></details>
+            <details class=student-360-section data-section=submissions><summary>제출·재풀이 이력 <span data-role=count></span></summary><p class=student-360-note>모든 제출 차수의 상태·검토 시각·재풀이 필요 문항 수입니다. 풀이·피드백 본문과 첨부는 표시하지 않습니다.</p><p data-role=state class=student-360-state></p><ol id=student360List-submissions data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-submissions hidden>더 보기</button></details>
+            <details class=student-360-section data-section=questions><summary>질문 <span data-role=count></span></summary><p data-role=state class=student-360-state></p><ol id=student360List-questions data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-questions hidden>더 보기</button></details>
+            <details class=student-360-section data-section=admissions><summary>상담·입학 이력 <span data-role=count></span></summary><p class=student-360-note>이 학생으로 등록 전환된 상담만 표시합니다. 상담 메모·신청서 원문은 입학관리에서 확인하세요.</p><p data-role=state class=student-360-state></p><ol id=student360List-admissions data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-admissions hidden>더 보기</button></details>
+            <details class=student-360-section data-section=admission_events><summary>상담 상태 변경 이력 <span data-role=count></span></summary><p class=student-360-note>이 학생으로 등록 전환된 상담의 상태 변경 기록입니다. 메모·신청서 원문·전화번호는 표시하지 않습니다.</p><p data-role=state class=student-360-state></p><ol id=student360List-admission_events data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-admission_events hidden>더 보기</button></details>
+            <details class=student-360-section data-section=messages><summary>학부모 알림 이력 <span data-role=count></span></summary><p class=student-360-note>발송 기능은 현재 dry-run 모드입니다. 이 화면에서는 메시지를 만들거나 보내지 않습니다.</p><p data-role=state class=student-360-state></p><ol id=student360List-messages data-role=list class=student-360-list></ol><p data-role=error class=student-360-error role=alert></p><button type=button class="secondary small" data-role=more aria-controls=student360List-messages hidden>더 보기</button></details>
+          </div>
+        </section>
+        <details id=studentRegistryEditPanel class=student-registry-edit-panel><summary>기본정보 수정</summary>
         <form id=studentRegistryForm>
           <label>학생명<input name=name maxlength=80 required></label>
           <div class=form-two><label>재원 상태<select name=status><option value=active>재원</option><option value=paused>휴원</option><option value=returning>복학예정</option><option value=withdrawn>퇴원</option></select></label><label>등록일<input name=registeredOn type=date></label></div>
@@ -243,6 +264,7 @@
           <label class=check><input name=isTestData type=checkbox> 가상 테스트 학생으로 등록</label>
           <button id=studentRegistrySubmit type=submit>테스트 정보 수정</button><p id=studentRegistryPersistenceHelp class=prototype-help>현재 브라우저 안에서만 변경됩니다. 새로고침하면 초기화됩니다.</p>
         </form>
+        </details>
         <section id=studentRegistryAttendanceCode class=student-attendance-code hidden aria-labelledby=studentRegistryAttendanceCodeTitle>
           <h3 id=studentRegistryAttendanceCodeTitle>입구 출석번호</h3>
           <p class=prototype-help>등원·하원 키오스크용 6자리 번호입니다. 학습 태블릿 로그인(전화번호+PIN)과는 별개입니다. 새로 발급하면 이전 번호는 즉시 폐기됩니다.</p>

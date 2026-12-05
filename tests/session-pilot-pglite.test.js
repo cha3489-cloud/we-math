@@ -39,7 +39,7 @@ async function addStudent(name, profile) {
 
 describe('session pilot feature setting', () => {
   it('applies as the migration role (no auth user) and records the seed as a system write', async () => {
-    db = await createOpsDb(OPS_MIGRATIONS.filter((f) => f !== MIGRATION));
+    db = await createOpsDb(OPS_MIGRATIONS.slice(0, OPS_MIGRATIONS.indexOf(MIGRATION)));
     await asActor(db, { uid: null, admin: false });
     await db.exec(await readFile(new URL(`../supabase/migrations/${MIGRATION}`, import.meta.url), 'utf8'));
     const seed = await one(`select actor_id, actor_kind from public.operations_audit where entity='session_pilot_settings'`);
