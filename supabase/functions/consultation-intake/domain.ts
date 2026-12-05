@@ -101,6 +101,83 @@ export function validateConsultationInput(input: ConsultationInput): ValidatedCo
   };
 }
 
+const admissionLedgerFunction = 'service_record_admission_inquiry';
+
+// The same validated submission recorded in the Supabase admissions ledger (idempotent by submission id).
+export function admissionLedgerPayload(input: ValidatedConsultation) {
+  return {
+    p_submission_id: input.submissionId,
+    p_student_name: input.studentName,
+    p_grade: input.grade,
+    p_guardian_phone: input.parentPhone,
+    p_intake: {
+      learningType: input.learningType,
+      difficulties: input.difficulties,
+      studyHabit: input.studyHabit,
+      learningGoal: input.learningGoal,
+      message: input.message,
+      contactTimes: input.contactTimes,
+    },
+  };
+}
+
+// True only when PostgREST/Postgres reports that exactly the recorder RPC does not exist yet
+// (migration not applied). Permission, network and every other error must fail closed.
+export function isMissingAdmissionLedger(status: number, body: unknown) {
+  if (!body || typeof body !== 'object') return false;
+  const { code, message } = body as { code?: unknown; message?: unknown };
+  if (typeof message !== 'string') return false;
+  const name = `public.${admissionLedgerFunction}`;
+  if (code === 'PGRST202' && status === 404) {
+    return message.includes(`${name}(`) || message.includes(`${name} `) || message.endsWith(name);
+  }
+  if (code === '42883') return message.includes(`${name}(`);
+  return false;
+}
+
+// True only for the recorder's own idempotency conflict: the submission id was already recorded
+// with different content (Postgres 23505 'admission request conflict', which PostgREST maps to 409).
+export function isAdmissionLedgerConflict(status: number, body: unknown) {
+  if (status !== 409 || !body || typeof body !== 'object') return false;
+  const { code, message } = body as { code?: unknown; message?: unknown };
+  return code === '23505' && message === 'admission request conflict';
+}
+
+// Canonical JSON (sorted object keys, arrays kept in order) so the same validated payload always
+// hashes the same, whatever key order the object was built in.
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+// SHA-256 (hex) of the normalized validated payload. The claim binds the submission id to it, so a
+// reused id with other content is a conflict before anything is written.
+export async function consultationPayloadFingerprint(input: ValidatedConsultation | ValidatedHabitDiagnostic) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalJson(input)));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+const claimFunction = 'public.claim_consultation_intake_submission';
+
+// True only when exactly the fingerprint-aware claim (uuid, text) is missing (new Edge, old DB).
+// The one-argument claim existing, permission and every other error must not count as missing.
+export function isMissingBoundClaim(status: number, body: unknown) {
+  if (!body || typeof body !== 'object') return false;
+  const { code, message } = body as { code?: unknown; message?: unknown };
+  if (typeof message !== 'string') return false;
+  if (code === 'PGRST202' && status === 404) {
+    return message.includes(`${claimFunction}(`) && message.includes('p_payload_fingerprint');
+  }
+  if (code === '42883') return message.includes(`${claimFunction}(uuid, text)`);
+  return false;
+}
+
 const richText = (content: string) => content ? [{ text: { content } }] : [];
 const heading = (content: string) => ({
   object: 'block', type: 'heading_2', heading_2: { rich_text: richText(content) },

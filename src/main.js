@@ -3,6 +3,7 @@ import { signIn, signOut, onAuthChange, getProfile } from './auth.js';
 import { validateLoginInput, authErrorMessage } from './portal/domain.js';
 import { supabase } from './portal/client.js';
 import { initMathLearningCheck } from './math-learning-check.js';
+import { requestIdFor } from './request-id.js';
 
 // ── Nav 스크롤 ─────────────────────────────────
 function initNav() {
@@ -100,8 +101,10 @@ function initForm() {
   const submitButton = document.getElementById('formSubmit');
   if (!form || !submitButton) return;
   const submissionStorageKey = 'sequence-consultation-submission-id';
-  let submissionId = sessionStorage.getItem(submissionStorageKey) || crypto.randomUUID();
-  sessionStorage.setItem(submissionStorageKey, submissionId);
+  // The submission id is the server idempotency key: it is reused only while the content is
+  // identical. An id restored from this tab (content unknown) is adopted once.
+  const storedSubmissionId = sessionStorage.getItem(submissionStorageKey);
+  let pending = storedSubmissionId ? { id: storedSubmissionId, fingerprint: null } : null;
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -117,7 +120,7 @@ function initForm() {
     }
 
     const contactTime = document.getElementById('f-contact-time').value;
-    const body = {
+    const content = {
       studentName: document.getElementById('f-name').value,
       parentPhone: document.getElementById('f-phone').value,
       grade: document.getElementById('f-grade').value,
@@ -129,8 +132,10 @@ function initForm() {
       contactTimes: contactTime ? [contactTime] : [],
       privacyConsent: document.getElementById('f-privacy').checked,
       website: document.getElementById('f-website').value,
-      submissionId,
     };
+    pending = requestIdFor(pending, content, () => crypto.randomUUID());
+    sessionStorage.setItem(submissionStorageKey, pending.id);
+    const body = { ...content, submissionId: pending.id };
 
     submitButton.disabled = true;
     submitButton.setAttribute('aria-busy', 'true');
@@ -142,11 +147,19 @@ function initForm() {
       if (error) throw error;
       if (!data?.ok) throw new Error('consultation intake failed');
       form.reset();
-      submissionId = crypto.randomUUID();
-      sessionStorage.setItem(submissionStorageKey, submissionId);
+      pending = null;
+      sessionStorage.removeItem(submissionStorageKey);
       showToast('✅ 상담 신청이 접수되었습니다. 확인 후 연락드리겠습니다.');
     } catch (error) {
-      showToast('❌ 상담 신청이 접수되지 않았습니다. 잠시 후 다시 시도하거나 010-2496-4031로 문자를 남겨주세요.', 6000);
+      const failure = await error?.context?.clone?.().json().catch(() => null);
+      if (failure?.conflict === true) {
+        // The id was already used for different content: never resend it with this content.
+        pending = null;
+        sessionStorage.removeItem(submissionStorageKey);
+        showToast('⚠️ 내용이 변경되어 새 신청으로 접수해야 합니다. 내용을 확인한 뒤 다시 신청해주세요.', 6000);
+      } else {
+        showToast('❌ 상담 신청이 접수되지 않았습니다. 잠시 후 다시 시도하거나 010-2496-4031로 문자를 남겨주세요.', 6000);
+      }
     } finally {
       submitButton.disabled = false;
       submitButton.removeAttribute('aria-busy');

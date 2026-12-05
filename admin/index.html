@@ -17,6 +17,7 @@
         <button type=button data-admin-view=dashboard aria-current=page><span aria-hidden=true>⌂</span>오늘 할 일</button>
         <button type=button data-admin-view=calendar><span aria-hidden=true>▦</span>업무 캘린더</button>
         <p>학생 운영</p>
+        <button type=button data-admin-view=admissions><span aria-hidden=true>✚</span>입학관리</button>
         <button type=button data-admin-view=students><span aria-hidden=true>♙</span>학생 관리</button>
         <button type=button data-admin-view=withdrawals><span aria-hidden=true>↪</span>퇴원 관리</button>
         <button type=button data-admin-view=manage data-admin-target=users><span aria-hidden=true>⚙</span>계정 관리</button>
@@ -168,6 +169,58 @@
       </aside>
     </div>
   </section>
+
+  <section id=admissionsSection class="operations-surface admissions-surface" hidden aria-labelledby=admissionsBoardTitle>
+    <div id=admissionsBackendNotice class=operations-notice hidden><strong>입학관리 DB 준비 전</strong><span>입학관리 서버 기능이 아직 적용되지 않았습니다. 상담 신청은 기존처럼 Notion 상담·연락 DB로 접수됩니다.</span></div>
+    <p class="operations-notice admissions-dry-run"><strong>발송 없음</strong><span>입학 문자·첫 수업 안내는 아직 실제로 발송하지 않습니다(dry-run 단계). 등록 전환은 학생·보호자·수강만 만듭니다.</span></p>
+    <p id=admissionsError class=error role=alert></p>
+    <p id=admissionsResult class=student-registry-message role=status aria-live=polite></p>
+    <div id=admissionsCounts class=admissions-counts role=group aria-label="입학 단계별 건수"></div>
+    <div class="operations-split admissions-layout">
+      <section class=operations-board aria-labelledby=admissionsBoardTitle>
+        <div class=operations-toolbar><div><p class=eyebrow>ADMISSIONS</p><h2 id=admissionsBoardTitle>상담·입학 목록</h2><p id=admissionsPageInfo class=meta hidden></p></div><div class=operations-toolbar-actions><button id=admissionsRefresh type=button class="secondary small">새로고침</button></div></div>
+        <ul id=admissionsList class=admissions-list></ul>
+        <div class=admissions-more-row><button id=admissionsMore type=button class=secondary hidden>더 보기</button></div>
+        <div id=admissionsEmpty class="empty-state" hidden><div class=empty-symbol>✚</div><strong>이 단계의 상담이 없습니다.</strong><span>다른 단계를 선택하거나 새 상담을 등록하세요.</span></div>
+        <details class=admissions-manual><summary>상담 직접 등록(전화·방문)</summary>
+          <form id=admissionsNewForm class=admissions-form novalidate>
+            <div class=form-two><label>학생 이름<input id=admissionsNewName maxlength=80 required autocomplete=off></label><label>학년<input id=admissionsNewGrade maxlength=40 autocomplete=off></label></div>
+            <div class=form-two><label>보호자명<input id=admissionsNewGuardian maxlength=80 autocomplete=off></label><label>보호자 연락처<input id=admissionsNewPhone type=tel inputmode=tel maxlength=20 required autocomplete=off></label></div>
+            <label>메모<textarea id=admissionsNewNote maxlength=1000></textarea></label>
+            <button id=admissionsNewSubmit type=submit>상담 접수 등록</button>
+          </form>
+        </details>
+      </section>
+      <aside id=admissionsDetail class="operations-form-panel admissions-detail" hidden aria-labelledby=admissionsDetailTitle>
+        <div><p class=eyebrow>ADMISSION DETAIL</p><h2 id=admissionsDetailTitle tabindex=-1></h2><p>같은 연락처의 기존 학생은 자동으로 합치지 않습니다.</p></div>
+        <dl id=admissionsDetailInfo class=admissions-info></dl>
+        <section aria-labelledby=admissionsStateTitle><h3 id=admissionsStateTitle>상태 변경</h3>
+          <label>상담 일시(KST)<input id=admissionsConsultAt type=datetime-local></label>
+          <div id=admissionsStateActions class=attendance-actions></div>
+        </section>
+        <form id=admissionsChoicesForm class=admissions-form novalidate aria-labelledby=admissionsChoicesTitle>
+          <h3 id=admissionsChoicesTitle>희망 시간표(1·2순위)</h3>
+          <label>1순위<select id=admissionsChoice1></select></label>
+          <label>2순위<select id=admissionsChoice2></select></label>
+          <p class=prototype-help>각 순위는 고른 시간이 속한 반 전체 시간표(그 반의 모든 수업 요일·시간)를 뜻하며, 등록하면 반 전체 일정에 수강 등록됩니다. 1·2순위는 서로 다른 반이어야 합니다.</p>
+          <p class=prototype-help>잔여석은 서버가 현재 재원 인원으로 계산합니다. 확정 전까지 자리를 잡아두지 않습니다.</p>
+          <button id=admissionsChoicesSubmit type=submit class=secondary>희망 시간표 저장</button>
+        </form>
+        <section id=admissionsConvert class=admissions-convert hidden aria-labelledby=admissionsConvertTitle>
+          <h3 id=admissionsConvertTitle>등록 확정</h3>
+          <fieldset class=session-pilot-admin-choices><legend>확정할 순위</legend><label><input type=radio name=admissionsConvertPriority value=1 checked> 1순위</label><label><input type=radio name=admissionsConvertPriority value=2> 2순위</label></fieldset>
+          <label>학생 연결<select id=admissionsLinkStudent></select></label>
+          <label>등록일(첫 수업은 반 시간표로 계산)<input id=admissionsEnrolledOn type=date></label>
+          <button id=admissionsConvertReview type=button class=secondary>확정 내용 확인</button>
+          <div id=admissionsConvertSummary class=admissions-summary hidden>
+            <ul id=admissionsConvertSummaryList></ul>
+            <div class=attendance-actions><button id=admissionsConvertConfirm type=button>학생·보호자·수강 등록 확정</button><button id=admissionsConvertCancel type=button class=secondary>취소</button></div>
+          </div>
+        </section>
+        <section aria-labelledby=admissionsHistoryTitle><h3 id=admissionsHistoryTitle>변경 이력</h3><ol id=admissionsHistory class=admissions-history></ol></section>
+      </aside>
+    </div>
+  </section><!-- /admissionsSection -->
 
   <section id=studentsSection class=operations-surface hidden>
     <div class="operations-notice student-pilot-notice"><strong id=studentRegistryModeLabel>테스트 데이터 모드</strong><span id=studentRegistryModeCopy>홍길동1·2·3은 기능 검증용 가상 학생입니다. 실제 학생·보호자 정보가 아니며 새로고침하면 초기화됩니다.</span></div>

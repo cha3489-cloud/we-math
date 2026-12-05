@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  admissionLedgerPayload,
   buildNotionPage,
+  isAdmissionLedgerConflict,
+  isMissingAdmissionLedger,
+  consultationPayloadFingerprint,
+  isMissingBoundClaim,
   validateConsultationInput,
 } from '../supabase/functions/consultation-intake/domain.ts';
+import { claimConsultationIntake } from '../supabase/functions/consultation-intake/claim-flow.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
@@ -117,12 +123,12 @@ describe('public consultation intake', () => {
       expect(edge).toContain(`${action}_consultation_intake_submission`);
       expect(migration).toContain(`public.${action}_consultation_intake_submission`);
     }
-    expect(edge.indexOf('await checkConsultationRateLimit')).toBeLessThan(edge.indexOf('await claimSubmission'));
-    expect(edge.indexOf('await claimSubmission')).toBeLessThan(edge.indexOf('await fetch(notionUrl'));
-    expect(edge).toContain("claim === 'completed'");
+    expect(edge.indexOf('await checkConsultationRateLimit')).toBeLessThan(edge.indexOf('await claimConsultationIntake('));
+    expect(edge.indexOf('await claimConsultationIntake(')).toBeLessThan(edge.indexOf('await fetch(notionUrl'));
+    expect(edge).toContain("decision.kind === 'completed'");
     expect(edge).toContain('deduplicated: true');
-    expect(edge).toContain("claim === 'pending'");
-    expect(edge).toContain("claim === 'reconcile'");
+    expect(edge).toContain("decision.kind === 'pending'");
+    expect(edge).toContain("decision.claim === 'reconcile'");
     expect(edge).toContain('findNotionPageBySubmission');
     expect(edge).toContain('/v1/data_sources/${dataSourceId}/query');
     expect(edge).toContain("property: '홈페이지접수ID'");
@@ -157,5 +163,202 @@ describe('public consultation intake', () => {
     expect(deployWorkflow).toContain('NOTION_CONSULTATION_DATABASE_ID: 4aa1bec497ad83f3b4e801445090b75f');
     expect(deployWorkflow).toContain('supabase secrets set NOTION_CONSULTATION_DATABASE_ID');
     expect(browser).not.toMatch(/NOTION_API|secret_/);
+  });
+});
+
+describe('consultation intake → Supabase admissions ledger', () => {
+  it('records exactly the validated submission, keyed by its submission id', () => {
+    const validated = validateConsultationInput(validInput);
+    expect(admissionLedgerPayload(validated)).toEqual({
+      p_submission_id: '4f61bbcc-577d-4da8-a96c-0f83d50331d6',
+      p_student_name: '홍길동',
+      p_grade: '중학교 2학년',
+      p_guardian_phone: '01012345678',
+      p_intake: {
+        learningType: '대형학원',
+        difficulties: ['개념 이해', '학습 자신감'],
+        studyHabit: '부분적으로 있음',
+        learningGoal: '중2 과정의 개념을 다시 정리하고 싶습니다.',
+        message: '전화 전에 문자 부탁드립니다.',
+        contactTimes: ['저녁 6시 이후'],
+      },
+    });
+  });
+
+  it('treats only the exact missing recorder RPC as a not-yet-migrated backend', () => {
+    const missing = { code: 'PGRST202', message: 'Could not find the function public.service_record_admission_inquiry(p_grade, p_guardian_phone, p_intake, p_student_name, p_submission_id) in the schema cache' };
+    expect(isMissingAdmissionLedger(404, missing)).toBe(true);
+    expect(isMissingAdmissionLedger(404, { code: '42883', message: 'function public.service_record_admission_inquiry(uuid, text, text, text, jsonb) does not exist' })).toBe(true);
+    expect(isMissingAdmissionLedger(404, { ...missing, message: 'Could not find the function public.service_record_admission_inquiry_v2 in the schema cache' })).toBe(false);
+    expect(isMissingAdmissionLedger(404, { code: 'PGRST202', message: 'Could not find the function public.other_rpc in the schema cache' })).toBe(false);
+    expect(isMissingAdmissionLedger(401, { code: '42501', message: 'permission denied for function service_record_admission_inquiry' })).toBe(false);
+    expect(isMissingAdmissionLedger(500, null)).toBe(false);
+    expect(isMissingAdmissionLedger(503, { message: 'service_record_admission_inquiry' })).toBe(false);
+  });
+
+  it('records the consultation server-side (inside the claim flow) before writing Notion, failing closed on real errors', () => {
+    const edge = read('supabase/functions/consultation-intake/index.ts');
+    expect(edge).toContain('/rest/v1/rpc/service_record_admission_inquiry`');
+    expect(edge).toContain('admissionLedgerPayload(input)');
+    expect(edge).toContain('isMissingAdmissionLedger(');
+    expect(edge.indexOf('await checkConsultationRateLimit')).toBeLessThan(edge.indexOf('await claimConsultationIntake('));
+    expect(edge.indexOf('await claimConsultationIntake(')).toBeLessThan(edge.indexOf('await fetch(notionUrl'));
+    // Habit diagnostics are not admissions inquiries; only the consultation form is recorded.
+    expect(edge).toContain("recordsLedger: !('answers' in input)");
+    expect(edge).toContain("'ledger_missing'");
+  });
+});
+
+describe('consultation intake → admissions ledger idempotency conflict', () => {
+  it('recognizes only the recorder conflict (23505 → 409) as a submission-id conflict', () => {
+    const conflict = { code: '23505', message: 'admission request conflict' };
+    expect(isAdmissionLedgerConflict(409, conflict)).toBe(true);
+    expect(isAdmissionLedgerConflict(409, { code: '23505', message: 'duplicate key value violates unique constraint' })).toBe(false);
+    expect(isAdmissionLedgerConflict(400, conflict)).toBe(false);
+    expect(isAdmissionLedgerConflict(409, null)).toBe(false);
+    expect(isMissingAdmissionLedger(409, conflict)).toBe(false);
+  });
+
+  it('answers a reused submission id with different content with 409 before any Notion write', () => {
+    const edge = read('supabase/functions/consultation-intake/index.ts');
+    expect(edge).toContain('isAdmissionLedgerConflict(');
+    expect(edge).toContain("'ledger_conflict'");
+    const conflictReturn = edge.search(/decision\.kind === 'conflict'[\s\S]{0,400}, 409\)/);
+    expect(conflictReturn).toBeGreaterThan(0);
+    expect(conflictReturn).toBeLessThan(edge.indexOf('await fetch(notionUrl'));
+    // The missing-RPC fallback is unchanged and still the only tolerated failure.
+    expect(edge).toMatch(/if \(isMissingAdmissionLedger\(rpcResponse\.status, errorBody\)\) return 'ledger_missing';/);
+  });
+});
+
+// ── mixed-version claim binding: claim bound to the validated payload before any ledger/Notion write ──
+describe('consultation intake payload-bound claim', () => {
+  const fake = ({ boundMissing = false, legacyRows = {}, ledger = () => 'recorded' } = {}) => {
+    // In-memory mirror of the database claim semantics (pglite tests cover the real SQL).
+    const rows = new Map(Object.entries(legacyRows).map(([id, status]) => [id, { status, fingerprint: null, stale: false }]));
+    const events = [];
+    const deps = {
+      claimBound: async (id, fingerprint) => {
+        events.push('claimBound');
+        if (boundMissing) return { missing: true };
+        const row = rows.get(id);
+        if (!row) { rows.set(id, { status: 'pending', fingerprint, stale: false }); return { state: 'claimed' }; }
+        if (row.fingerprint === null || row.fingerprint !== fingerprint) return { state: 'conflict' };
+        if (row.status === 'completed') return { state: 'completed' };
+        if (row.status === 'failed') { row.status = 'pending'; return { state: 'claimed' }; }
+        if (row.stale) { row.stale = false; return { state: 'reconcile' }; }
+        return { state: 'pending' };
+      },
+      claimLegacy: async (id) => {
+        events.push('claimLegacy');
+        const row = rows.get(id);
+        if (!row) { rows.set(id, { status: 'pending', fingerprint: null, stale: false }); return 'claimed'; }
+        if (row.status === 'completed') return 'completed';
+        if (row.status === 'failed') { row.status = 'pending'; return 'claimed'; }
+        return 'pending';
+      },
+      recordLedger: async () => { events.push('recordLedger'); return ledger(); },
+      releaseClaim: async (id) => { events.push('releaseClaim'); const row = rows.get(id); if (row?.status === 'pending') row.status = 'failed'; },
+    };
+    return { deps, events, rows };
+  };
+  const ID = '4f61bbcc-577d-4da8-a96c-0f83d50331d6';
+  const consultation = (fingerprint) => ({ submissionId: ID, fingerprint, recordsLedger: true });
+
+  it('fingerprints the normalized validated payload, not the raw request', async () => {
+    const a = await consultationPayloadFingerprint(validateConsultationInput(validInput));
+    const same = await consultationPayloadFingerprint(validateConsultationInput({ ...validInput, studentName: '홍길동', parentPhone: '01012345678', difficulties: ['개념 이해', '학습 자신감', '개념 이해'] }));
+    const changed = await consultationPayloadFingerprint(validateConsultationInput({ ...validInput, learningGoal: '다른 목표' }));
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(same).toBe(a);
+    expect(changed).not.toBe(a);
+    // Key order of the validated object does not matter.
+    const validated = validateConsultationInput(validInput);
+    const reordered = Object.fromEntries(Object.entries(validated).reverse());
+    expect(await consultationPayloadFingerprint(reordered)).toBe(a);
+  });
+
+  it('detects only the exactly missing fingerprint-aware claim RPC', () => {
+    const name = 'public.claim_consultation_intake_submission';
+    expect(isMissingBoundClaim(404, { code: 'PGRST202', message: `Could not find the function ${name}(p_payload_fingerprint, p_submission_id) in the schema cache` })).toBe(true);
+    expect(isMissingBoundClaim(404, { code: '42883', message: `function ${name}(uuid, text) does not exist` })).toBe(true);
+    expect(isMissingBoundClaim(404, { code: 'PGRST202', message: `Could not find the function ${name}(p_submission_id) in the schema cache` })).toBe(false);
+    expect(isMissingBoundClaim(404, { code: 'PGRST202', message: 'Could not find the function public.other(p_payload_fingerprint, p_submission_id)' })).toBe(false);
+    expect(isMissingBoundClaim(403, { code: '42501', message: `permission denied for function ${name}` })).toBe(false);
+    expect(isMissingBoundClaim(500, null)).toBe(false);
+  });
+
+  it('Edge-first (new Edge, old DB): falls back to the old flow so intake stays available', async () => {
+    const { deps, events } = fake({ boundMissing: true, ledger: () => 'ledger_missing' });
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'proceed', claim: 'claimed', legacy: true });
+    expect(events).toEqual(['claimBound', 'recordLedger', 'claimLegacy']);
+  });
+
+  it('migration-first legacy rows (null fingerprint): 409 conflict with no ledger row and no success', async () => {
+    for (const status of ['completed', 'pending', 'failed']) {
+      const { deps, events } = fake({ legacyRows: { [ID]: status } });
+      expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'conflict' });
+      expect(events).toEqual(['claimBound']);
+    }
+  });
+
+  it('same payload keeps claimed/pending/completed; a different payload is a conflict before any write', async () => {
+    const { deps, events, rows } = fake();
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toMatchObject({ kind: 'proceed', claim: 'claimed', legacy: false });
+    expect(events).toEqual(['claimBound', 'recordLedger']);
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'pending' });
+    events.length = 0;
+    expect(await claimConsultationIntake(consultation('b'.repeat(64)), deps)).toEqual({ kind: 'conflict' });
+    expect(events).toEqual(['claimBound']);
+    rows.get(ID).stale = true;
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toMatchObject({ kind: 'proceed', claim: 'reconcile' });
+    rows.get(ID).status = 'completed';
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'completed' });
+  });
+
+  it('releases a fresh claim when the ledger write fails so an immediate retry recovers', async () => {
+    let fail = true;
+    const { deps, events } = fake({ ledger: () => { if (fail) throw new Error('timeout'); return 'recorded'; } });
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'unavailable' });
+    expect(events).toEqual(['claimBound', 'recordLedger', 'releaseClaim']);
+    fail = false;
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toMatchObject({ kind: 'proceed', claim: 'claimed' });
+  });
+
+  it('releases and reports a conflict when the ledger reports one after the claim', async () => {
+    const { deps, events } = fake({ ledger: () => 'ledger_conflict' });
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'conflict' });
+    expect(events).toEqual(['claimBound', 'recordLedger', 'releaseClaim']);
+  });
+
+  it('does not release a reconcile claim (Notion may already hold the page) and never falls back on real errors', async () => {
+    const { deps, events, rows } = fake({ ledger: () => { throw new Error('down'); } });
+    rows.set(ID, { status: 'pending', fingerprint: 'a'.repeat(64), stale: true });
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), deps)).toEqual({ kind: 'unavailable' });
+    expect(events).not.toContain('releaseClaim');
+    const broken = fake();
+    broken.deps.claimBound = async () => { throw new Error('503'); };
+    expect(await claimConsultationIntake(consultation('a'.repeat(64)), broken.deps)).toEqual({ kind: 'unavailable' });
+    expect(broken.events).toEqual([]);
+  });
+
+  it('does not record habit diagnostics in the admissions ledger', async () => {
+    const { deps, events } = fake();
+    expect(await claimConsultationIntake({ submissionId: ID, fingerprint: 'a'.repeat(64), recordsLedger: false }, deps)).toMatchObject({ kind: 'proceed' });
+    expect(events).toEqual(['claimBound']);
+  });
+
+  it('wires the bound claim before the ledger and Notion in the Edge Function', () => {
+    const edge = read('supabase/functions/consultation-intake/index.ts');
+    const claimAt = edge.indexOf('await claimConsultationIntake(');
+    expect(claimAt).toBeGreaterThan(0);
+    expect(claimAt).toBeLessThan(edge.indexOf('await fetch(notionUrl'));
+    expect(edge.indexOf('await checkConsultationRateLimit')).toBeLessThan(claimAt);
+    expect(edge.indexOf('consultationPayloadFingerprint(')).toBeLessThan(claimAt);
+    // The only ledger write happens inside the claim flow (after the bound claim).
+    expect(edge.slice(0, claimAt)).not.toMatch(/await recordAdmissionInquiry\(/);
+    expect(edge).toContain("p_payload_fingerprint");
+    expect(edge).toMatch(/decision\.kind === 'conflict'[\s\S]{0,400}conflict: true[\s\S]{0,40}409\)/);
+    expect(edge).toContain('isMissingBoundClaim(');
   });
 });

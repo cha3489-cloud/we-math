@@ -19,6 +19,10 @@ export const ADMIN = '00000000-0000-0000-0000-0000000000a1';
 export const STUDENT_PROFILE = '00000000-0000-0000-0000-0000000000b1';
 export const OTHER_PROFILE = '00000000-0000-0000-0000-0000000000b2';
 
+// Production objects older than the attendance base that later migrations alter
+// (20261205000000 adds the consultation-intake payload fingerprint binding).
+export const PREREQUISITES = ['20260804045106_consultation_intake_rate_limit.sql'];
+
 export const CHAIN = [
   '20261028000000_attendance_makeup_operations.sql',
   '20261031010000_student_registry.sql',
@@ -98,7 +102,7 @@ export async function createOpsDb(extra = [], { supabaseDefaultPrivileges = fals
     alter table public.feedback_items enable row level security;
     revoke all on table public.assignments, public.submissions, public.feedback, public.feedback_items from public, anon, authenticated;
   `);
-  for (const file of [...CHAIN, ...extra]) {
+  for (const file of [...PREREQUISITES, ...CHAIN, ...extra]) {
     await db.exec(await readFile(new URL(file, migrations), 'utf8'));
   }
   return db;
@@ -127,4 +131,5 @@ export const OPS_MIGRATIONS = [
   '20261115060000_learning_plan_autogeneration.sql',
   '20261115070000_learning_device_sessions.sql',
   '20261116000000_session_pilot.sql',
+  '20261205000000_admissions_enrollment.sql',
 ];

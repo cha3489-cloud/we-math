@@ -311,8 +311,15 @@ export function initMathLearningCheck() {
       state.info = { name: body.studentName.trim(), phone: body.parentPhone };
       sessionStorage.setItem(STORAGE_KEY, crypto.randomUUID());
       renderResult();
-    } catch {
-      errorBox.textContent = '저장하지 못했습니다. 입력 내용은 유지됩니다. 잠시 후 다시 시도하거나 010-2496-4031로 문자를 남겨주세요.';
+    } catch (error) {
+      const failure = await error?.context?.clone?.().json().catch(() => null);
+      if (failure?.conflict === true) {
+        // The server bound this id to other (or unverifiable) content: never resend it.
+        sessionStorage.setItem(STORAGE_KEY, crypto.randomUUID());
+        errorBox.textContent = '이전 접수 번호를 사용할 수 없어 새로 접수해야 합니다. 저장 버튼을 눌러 다시 저장해주세요.';
+      } else {
+        errorBox.textContent = '저장하지 못했습니다. 입력 내용은 유지됩니다. 잠시 후 다시 시도하거나 010-2496-4031로 문자를 남겨주세요.';
+      }
     } finally {
       if (document.body.contains(submit)) {
         submit.disabled = false;

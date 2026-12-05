@@ -119,7 +119,7 @@ describe('operations migration chain', () => {
     const service = pub.filter((f) => f.name.startsWith('service_'));
     expect(service.map((f) => f.name).sort()).toEqual([
       'service_claim_parent_messages', 'service_kiosk_attendance', 'service_operations_tick',
-      'service_record_delivery_receipt', 'service_record_delivery_result', 'service_run_attendance_followups',
+      'service_record_admission_inquiry', 'service_record_delivery_receipt', 'service_record_delivery_result', 'service_run_attendance_followups',
     ]);
     for (const f of service) expect([f.sig, f.anon, f.auth, f.svc]).toEqual([f.sig, false, false, true]);
     const priv = fns.filter((f) => f.schema === 'private');

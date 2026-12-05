@@ -21,6 +21,7 @@ import { activateAdminView, bindAdminShell, createAdminNavigationGate, studentSe
 import { areAttendanceBackendErrorsMissing, attendanceNextAction, isAttendanceBackendMissing } from './attendance.js';
 import { bindTodayOperations } from './kiosk-operations.js';
 import { bindSessionPilotAdmin } from './session-pilot-admin.js';
+import { bindAdmissionsAdmin } from './admissions-admin.js';
 import calendarData from './school-calendar-data.json';
 import { bindSchoolCalendar } from './school-calendar.js';
 import { bindStudentRegistry } from './student-registry.js';
@@ -91,6 +92,20 @@ function refreshSessionPilot(navigation) {
   }
   return sessionPilotAdmin.refresh();
 }
+// 입학관리: 입학관리 탭에서만 읽는다. 등록 전환 후에는 학생 관리 명단(의존 화면)도 다시 읽는다.
+let admissionsAdmin = null;
+let admissionsNavigation = null;
+function refreshAdmissions(navigation) {
+  admissionsNavigation = navigation;
+  if (!admissionsAdmin) {
+    admissionsAdmin = bindAdmissionsAdmin(document, {
+      client: supabase,
+      isCurrent: () => isCurrentAdminNavigation(admissionsNavigation),
+      onCommitted: () => studentRegistry.loadRemote(),
+    });
+  }
+  return admissionsAdmin.refresh();
+}
 function updateTodayFlow() {
   byId('todayFlowReviewCount').textContent = String(operationsSummary.counts.submitted) + '건';
   byId('todayFlowManageCount').textContent = '후속 ' + operationsSummary.actionItems.length + '건 · 학생 ' + operationsSummary.studentItems.length + '명';
@@ -102,6 +117,7 @@ async function switchTab(tab, target = '') {
   const navigation = adminNavigationGate.begin();
   const dashboard = tab === 'dashboard';
   const attendance = tab === 'attendance';
+  const admissions = tab === 'admissions';
   const review = tab === 'review';
   const manage = tab === 'manage';
   const questions = tab === 'questions';
@@ -115,6 +131,7 @@ async function switchTab(tab, target = '') {
   try {
     if (dashboard) await Promise.all([refreshTodayOperations(navigation), refreshSessionPilot(navigation)]);
     if (attendance) await loadAttendanceOperations(navigation);
+    if (admissions) await refreshAdmissions(navigation);
     if (manage) await Promise.all([loadUsers(), loadWorkflows(), loadOperationsSummary()]);
     if (questions) await loadQuestionInbox();
   } catch (error) {
@@ -1711,7 +1728,7 @@ byId('pinChangeForm').addEventListener('submit', async (event) => {
 // Tear down realtime channels and polling before the admin session ends.
 // The DOM bindings stay attached, so the instance is not re-created after teardown; both
 // callers end the page (logout reloads, non-bfcache pagehide unloads).
-function teardownTodayOperations() { todayOperations?.destroy(); sessionPilotAdmin?.destroy(); }
+function teardownTodayOperations() { todayOperations?.destroy(); sessionPilotAdmin?.destroy(); admissionsAdmin?.destroy(); }
 // One-time attendance numbers never survive navigation, logout or any pagehide (bfcache included).
 function clearAttendanceSecrets() {
   studentRegistry.clearSecret();
