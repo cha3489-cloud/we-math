@@ -96,6 +96,20 @@ export async function createOpsDb(extra = [], { supabaseDefaultPrivileges = fals
       redo_required boolean not null default false,
       created_at timestamptz not null default now()
     );
+    -- Student questions, column-for-column with 20260823000000_student_questions.sql
+    -- (storage/answer-attachment objects and portal policies omitted; API roles get no direct grants here).
+    create type public.question_status as enum ('open', 'answered', 'closed');
+    create table public.questions (
+      id uuid primary key default gen_random_uuid(),
+      student_id uuid not null references public.profiles(id) on delete cascade,
+      assignment_id uuid references public.assignments(id) on delete set null,
+      category text not null, body text not null, status public.question_status not null default 'open',
+      created_at timestamptz not null default now(), answered_at timestamptz, answered_by uuid references public.profiles(id),
+      answer_body text, closed_at timestamptz,
+      check (btrim(body) <> ''), check (char_length(body) <= 1000)
+    );
+    alter table public.questions enable row level security;
+    revoke all on table public.questions from public, anon, authenticated;
     alter table public.assignments enable row level security;
     alter table public.submissions enable row level security;
     alter table public.feedback enable row level security;
@@ -132,4 +146,5 @@ export const OPS_MIGRATIONS = [
   '20261115070000_learning_device_sessions.sql',
   '20261116000000_session_pilot.sql',
   '20261205000000_admissions_enrollment.sql',
+  '20261206000000_student_360_detail.sql',
 ];
