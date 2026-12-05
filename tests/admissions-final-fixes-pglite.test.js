@@ -148,7 +148,7 @@ describe('consultation intake claim bound to a payload fingerprint', () => {
 
   it('migration-first: legacy rows keep working for the old Edge and are unverifiable (conflict) for the new claim', async () => {
     // Production order: consultation table already exists with legacy rows written by the old Edge.
-    db = await createOpsDb(OPS_MIGRATIONS.filter((m) => m !== MIGRATION));
+    db = await createOpsDb(OPS_MIGRATIONS.slice(0, OPS_MIGRATIONS.indexOf(MIGRATION)));
     await asActor(db, { uid: null, admin: false });
     expect(await legacyClaim(1)).toBe('claimed');
     await complete(1);
