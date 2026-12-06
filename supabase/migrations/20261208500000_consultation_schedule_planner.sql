@@ -133,6 +133,54 @@ select coalesce(jsonb_agg(jsonb_build_object('weekday',x.weekday,'start_time',to
 from totals x
 $$;
 
+create function private.schedule_capacity_exceeded()
+returns boolean language sql stable security definer set search_path='' as $$
+  select exists(
+    select 1
+    from generate_series(1,6) d
+    cross join lateral generate_series(
+      case when d=6 then timestamp '2000-01-01 11:00' else timestamp '2000-01-01 15:00' end,
+      case when d=6 then timestamp '2000-01-01 19:30' else timestamp '2000-01-01 21:30' end,
+      interval '30 minutes') t
+    where (select count(*) from private.schedule_occupancy_sources() s
+      where s.weekday=d and s.start_time<(t+interval '30 minutes')::time and s.end_time>t::time)>6
+  )
+$$;
+
+-- Every write that can change canonical enrollment occupancy takes the same singleton lock.
+-- BEFORE STATEMENT serializes the write; AFTER STATEMENT sees the completed row changes and
+-- rejects the whole statement if it would take the academy above six concurrent students.
+create function public.guard_schedule_capacity_write()
+returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  if tg_when='BEFORE' then
+    perform 1 from public.schedule_capacity_lock where singleton for update;
+  elsif private.schedule_capacity_exceeded() then
+    raise exception 'schedule capacity exceeded';
+  end if;
+  return null;
+end $$;
+
+create trigger lock_schedule_capacity_for_enrollments before insert or update or delete on public.enrollments
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger check_schedule_capacity_for_enrollments after insert or update or delete on public.enrollments
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger lock_schedule_capacity_for_class_schedules before insert or update or delete on public.class_schedules
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger check_schedule_capacity_for_class_schedules after insert or update or delete on public.class_schedules
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger lock_schedule_capacity_for_class_groups before insert or update or delete on public.class_groups
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger check_schedule_capacity_for_class_groups after insert or update or delete on public.class_groups
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger lock_schedule_capacity_for_courses before insert or update or delete on public.courses
+for each statement execute function public.guard_schedule_capacity_write();
+create trigger check_schedule_capacity_for_courses after insert or update or delete on public.courses
+for each statement execute function public.guard_schedule_capacity_write();
+
+revoke all on function private.schedule_capacity_exceeded(), public.guard_schedule_capacity_write()
+from public, anon, authenticated, service_role;
+
 create function public.admin_schedule_planner()
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
@@ -153,18 +201,21 @@ declare
   v_slot jsonb; v_weekday int; v_start time; v_duration int; v_response jsonb; v_existing record;
 begin
   if auth.uid() is null or not public.is_admin() then raise exception 'admin required' using errcode='42501'; end if;
-  if p_request_id is null or p_inquiry_id is null or btrim(coalesce(p_course_title,''))='' or btrim(coalesce(p_unit_title,''))=''
+  if p_expected_revision is null then raise exception 'schedule assignment changed' using errcode='40001'; end if;
+  if p_request_id is null or p_inquiry_id is null
+     or btrim(coalesce(p_course_title,''))='' or btrim(coalesce(p_unit_title,''))=''
      or p_mode not in ('basic','intensive') or p_status not in ('consulting','trial','confirmed','paused','ended')
      or jsonb_typeof(p_slots)<>'array' then raise exception 'invalid schedule assignment'; end if;
   v_hash:=encode(sha256(convert_to(jsonb_build_object('inquiry',p_inquiry_id,'expected',p_expected_revision,'course',btrim(p_course_title),'unit',btrim(p_unit_title),'mode',p_mode,'status',p_status,'reviewed',p_mix_reviewed,'slots',p_slots)::text,'UTF8')),'hex');
+  -- Lock before reading the request ledger so concurrent identical retries observe the first
+  -- committed response instead of both passing the initial not-found check.
+  perform 1 from public.schedule_capacity_lock where singleton for update;
   select payload_hash,response into v_existing from public.schedule_assignment_requests where request_id=p_request_id;
   if found then
     if v_existing.payload_hash<>v_hash then raise exception 'schedule request conflict' using errcode='23505'; end if;
     return v_existing.response;
   end if;
-  -- Serialize planner decisions and block against class-group conversion locks before counting.
-  perform 1 from public.schedule_capacity_lock where singleton for update;
-  perform id from public.class_groups order by id for update;
+  -- Planner decisions share the same serialization boundary as every canonical occupancy writer.
   if not exists(select 1 from public.admission_inquiries where id=p_inquiry_id and state in ('consulted','decision_pending')) then
     raise exception 'eligible consultation inquiry required';
   end if;
@@ -201,22 +252,12 @@ begin
       or (v_weekday=6 and (v_start<time '11:00' or v_start+make_interval(mins=>v_duration)>time '20:00')) then raise exception 'slot outside operating hours'; end if;
     insert into public.schedule_assignment_slots values(v_assignment.id,v_weekday,v_start,(v_start+make_interval(mins=>v_duration))::time);
   end loop;
-  if exists(select 1 from jsonb_array_elements(private.schedule_occupancy_json()) x where (x->>'remaining')::int=0 and ((x->>'confirmed')::int+(x->>'tentative')::int)>6) then
-    raise exception 'schedule capacity exceeded';
-  end if;
-  -- remaining is clamped for display, so independently enforce the real source count.
-  if exists(
-    select 1 from generate_series(1,6) d cross join lateral generate_series(
-      case when d=6 then timestamp '2000-01-01 11:00' else timestamp '2000-01-01 15:00' end,
-      case when d=6 then timestamp '2000-01-01 19:30' else timestamp '2000-01-01 21:30' end, interval '30 minutes') t
-    where (select count(*) from private.schedule_occupancy_sources() s where s.weekday=d and s.start_time<(t+interval '30 minutes')::time and s.end_time>t::time)>6)
-    then raise exception 'schedule capacity exceeded';
-  end if;
+  if private.schedule_capacity_exceeded() then raise exception 'schedule capacity exceeded'; end if;
   v_response:=jsonb_build_object('result','saved','assignment',to_jsonb(v_assignment)||jsonb_build_object('slots',p_slots),'occupancy',private.schedule_occupancy_json());
   insert into public.schedule_assignment_requests values(p_request_id,v_hash,v_response,now());
   return v_response;
 end $$;
 
-revoke all on function private.schedule_occupancy_sources(), private.schedule_occupancy_json() from public, anon, authenticated, service_role;
+revoke all on function private.schedule_occupancy_sources(), private.schedule_occupancy_json(), private.schedule_capacity_exceeded() from public, anon, authenticated, service_role;
 revoke all on function public.admin_schedule_planner(), public.admin_save_schedule_assignment(uuid,uuid,integer,text,text,text,text,boolean,jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.admin_schedule_planner(), public.admin_save_schedule_assignment(uuid,uuid,integer,text,text,text,text,boolean,jsonb) to authenticated;

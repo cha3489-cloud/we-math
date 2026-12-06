@@ -86,8 +86,33 @@ describe('consultation schedule planner rules and atomic capacity', () => {
     const first = await save({ request: 400, id });
     expect(await save({ request: 400, id })).toEqual(first);
     await expect(save({ request: 400, id, course: '다른 과정' })).rejects.toThrow(/schedule request conflict/);
+    await expect(db.query(
+      `select public.admin_save_schedule_assignment($1,$2,null,'중2 수학','일차함수','basic','consulting',true,$3::jsonb)`,
+      [uuid(1401), id, JSON.stringify(basic)],
+    )).rejects.toThrow(/schedule assignment changed/);
     await expect(save({ request: 401, id, expected: 9 })).rejects.toThrow(/schedule assignment changed/);
     expect((await one(`select count(*)::int n from public.schedule_assignments`)).n).toBe(1);
+  }, 60_000);
+
+  it('serializes every occupancy writer and rejects enrollment writes above academy capacity', async () => {
+    await boot();
+    const ids = [];
+    for (let n = 1; n <= 6; n += 1) ids.push(await inquiry(n));
+    for (let n = 0; n < 6; n += 1) await save({ request: 700 + n, id: ids[n], status: 'confirmed' });
+
+    const course = (await one(`insert into public.courses(name) values('정원 검증 과정') returning id`)).id;
+    const group = (await one(`insert into public.class_groups(course_id,name) values($1,'정원 검증반') returning id`, [course])).id;
+    await one(`select public.admin_create_class_schedule($1,1,'15:00',120,8,10,15,'2026-01-01',null) id`, [group]);
+    const student = (await one(`select public.admin_create_student('정원초과학생','중2','','active',false,'','',null,'') id`)).id;
+
+    await expect(db.query(
+      `insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3)`,
+      [student, course, group],
+    )).rejects.toThrow(/schedule capacity exceeded/);
+    expect((await one(`select count(*)::int n from public.enrollments where student_id=$1`, [student])).n).toBe(0);
+
+    const source = (await one(`select pg_get_functiondef('public.admin_save_schedule_assignment(uuid,uuid,integer,text,text,text,text,boolean,jsonb)'::regprocedure) def`)).def;
+    expect(source.indexOf('schedule_capacity_lock')).toBeLessThan(source.indexOf('schedule_assignment_requests'));
   }, 60_000);
 
   it('counts active enrollments on recurring class schedules and does not double-count converted inquiries', async () => {

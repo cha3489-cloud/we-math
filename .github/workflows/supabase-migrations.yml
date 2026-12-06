@@ -3,6 +3,10 @@ name: Supabase migrations
 on:
   workflow_dispatch:
     inputs:
+      release_sha:
+        description: "독립 검토를 통과한 전체 commit SHA"
+        required: true
+        type: string
       mode:
         description: "dry-run 또는 apply"
         required: true
@@ -28,11 +32,23 @@ jobs:
     name: ${{ inputs.mode }} Supabase migrations
     runs-on: ubuntu-latest
     env:
+      EXPECTED_RELEASE_SHA: ${{ inputs.release_sha }}
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       SUPABASE_PROJECT_REF: tcpitbsrfouwmfkkdqhg
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_sha }}
+
+      - name: Verify reviewed release SHA
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED_RELEASE_SHA" || {
+            echo "Release SHA mismatch; refusing to touch production" >&2
+            exit 1
+          }
 
       - uses: actions/setup-node@v4
         with:
