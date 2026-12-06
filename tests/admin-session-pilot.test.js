@@ -110,19 +110,20 @@ describe('admin intervention recording', () => {
     d.getElementById('sessionPilotActualProgress').value = ' p.31까지 ';
     d.querySelector('input[name=sessionPilotBlocked][value=condition]').checked = true;
     d.getElementById('sessionPilotBlockedNote').value = '조건 표시 누락';
-    d.querySelector('input[name=sessionPilotRedo][value=needs_help]').checked = true;
     d.getElementById('sessionPilotNextFirstAction').value = '7번 조건 표시부터';
     d.getElementById('sessionPilotConfirmedHomework').value = 'p.32 1~5번';
   };
   const submit = (d) => d.getElementById('sessionPilotInterventionForm').dispatchEvent(new d.defaultView.Event('submit', { cancelable: true }));
 
-  it('records actual progress, blocked condition/concept, redo result, next first action and confirmed homework for the captured target', async () => {
+  it('hides unreliable teacher redo confirmation and records not_checked internally for schema compatibility', async () => {
     const ctx = setup();
     await open(ctx, '막힘');
     const { d, calls } = ctx;
     expect(d.getElementById('sessionPilotInterventionForm').hidden).toBe(false);
     expect(d.getElementById('sessionPilotInterventionTitle').textContent).toBe('막힘 · 개입 기록');
     expect(d.activeElement).toBe(d.getElementById('sessionPilotInterventionTitle'));
+    expect(d.querySelectorAll('input[name=sessionPilotRedo]')).toHaveLength(0);
+    expect(d.getElementById('sessionPilotInterventionForm').textContent).not.toContain('재풀이 결과');
     fill(d);
     submit(d);
     submit(d); // double submit while in flight
@@ -131,7 +132,7 @@ describe('admin intervention recording', () => {
     expect(writes).toHaveLength(1);
     expect(writes[0][1]).toEqual({
       p_request_id: 'rid-1', p_checkin_id: 'c-막힘', p_actual_progress: 'p.31까지', p_blocked_type: 'condition', p_blocked_note: '조건 표시 누락',
-      p_redo_result: 'needs_help', p_next_first_action: '7번 조건 표시부터', p_confirmed_homework: 'p.32 1~5번',
+      p_redo_result: 'not_checked', p_next_first_action: '7번 조건 표시부터', p_confirmed_homework: 'p.32 1~5번',
     });
     expect(d.getElementById('sessionPilotInterventionForm').hidden).toBe(true);
     expect(d.getElementById('sessionPilotAdminResult').textContent).toBe('개입 기록을 저장했습니다.');

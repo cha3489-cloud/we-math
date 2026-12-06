@@ -5,9 +5,8 @@
 import { kstTimeText } from '../kiosk/rules.js';
 import { createRefreshCoordinator, mutationErrorCopy, REFRESH_APPLIED, REFRESH_FAILED_COPY } from './operations-dashboard.js';
 import {
-  PRIORITY_COPY, STATE_COPY, ADMIN_REDO_OPTIONS, BLOCKED_OPTIONS, buildInterventionArgs, cautionLabel, focusLabel, goalLabel,
+  PRIORITY_COPY, STATE_COPY, BLOCKED_OPTIONS, buildInterventionArgs, cautionLabel, focusLabel, goalLabel,
   homeworkLabel, isSessionPilotBackendMissing, kstLessonDate, metricsRows, planResponseLabel, recommendedAction, sortQueue,
-  studentRedoLabel,
 } from './session-pilot.js';
 import { isDailyReportBackendMissing, isReportStatusList, reportCardAction } from './daily-report.js';
 import { bindDailyReportWorkbench } from './daily-report-admin.js';
@@ -111,12 +110,12 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     if (item.checked_in_at) lines.push(`체크인: ${kstTimeText(item.checked_in_at)}`);
     const iv = item.intervention;
     if (iv) {
-      lines.push(`최근 기록: ${iv.actual_progress || '진행 메모 없음'} · ${optionLabel(BLOCKED_OPTIONS, iv.blocked_type)}${iv.blocked_note ? `(${iv.blocked_note})` : ''} · ${optionLabel(ADMIN_REDO_OPTIONS, iv.redo_result)}`);
+      lines.push(`최근 기록: ${iv.actual_progress || '진행 메모 없음'} · ${optionLabel(BLOCKED_OPTIONS, iv.blocked_type)}${iv.blocked_note ? `(${iv.blocked_note})` : ''}`);
       if (iv.next_first_action) lines.push(`다음 첫 행동: ${iv.next_first_action}`);
       if (iv.confirmed_homework) lines.push(`확정 숙제: ${iv.confirmed_homework}`);
     }
     const co = item.checkout;
-    if (co) lines.push(`체크아웃: 목표 ${goalLabel(co.goal_status)} · 재풀이 ${studentRedoLabel(co.redo_result)}${co.next_problem_refs ? ` · 다음 ${co.next_problem_refs}` : ''}`);
+    if (co) lines.push(`체크아웃: 목표 ${goalLabel(co.goal_status)}${co.next_problem_refs ? ` · 다음 ${co.next_problem_refs}` : ''}`);
     return lines;
   }
 
@@ -182,7 +181,7 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
   function resetFormFields() {
     for (const id of ['sessionPilotActualProgress', 'sessionPilotBlockedNote', 'sessionPilotNextFirstAction', 'sessionPilotConfirmedHomework']) byId(id).value = '';
     for (const input of document.querySelectorAll('input[name=sessionPilotBlocked]')) input.checked = input.value === 'none';
-    for (const input of document.querySelectorAll('input[name=sessionPilotRedo]')) input.checked = input.value === 'not_checked';
+
   }
 
   function openForm(item) {
@@ -232,7 +231,9 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
       actualProgress: byId('sessionPilotActualProgress').value,
       blockedType: checked('sessionPilotBlocked'),
       blockedNote: byId('sessionPilotBlockedNote').value,
-      redoResult: checked('sessionPilotRedo'),
+      // Teacher redo confirmation is temporarily hidden because it is not reliable enough to collect.
+      // Keep the database/RPC schema stable until that workflow is redesigned.
+      redoResult: 'not_checked',
       nextFirstAction: byId('sessionPilotNextFirstAction').value,
       confirmedHomework: byId('sessionPilotConfirmedHomework').value,
     }, { requestId, checkinId: target });

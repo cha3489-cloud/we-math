@@ -35,22 +35,19 @@ describe('entrance kiosk', () => {
     expect(css).toContain('.kiosk button, .kiosk input { font-family: inherit; }');
   });
 
-  it('starts with explicit 등원하기/하원하기 choices and shows the keypad only after a choice', () => {
+  it('starts directly on one number-only keypad with no check-in/out choice', () => {
     const { document } = setup();
-    expect($(document, 'kioskChoice').hidden).toBe(false);
-    expect($(document, 'kioskKeypadPanel').hidden).toBe(true);
-    expect($(document, 'kioskCheckIn').textContent).toContain('등원하기');
-    expect($(document, 'kioskCheckOut').textContent).toContain('하원하기');
-    $(document, 'kioskCheckOut').click();
     expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
-    expect($(document, 'kioskModeTitle').textContent).toBe('하원 · 6자리 번호를 눌러주세요');
+    expect($(document, 'kioskModeTitle').textContent).toContain('6자리 출결번호');
+    expect($(document, 'kioskChoice')).toBeNull();
+    expect(document.body.textContent).not.toContain('등원하기');
+    expect(document.body.textContent).not.toContain('하원하기');
     expect(document.activeElement).toBe($(document, 'kioskCodeDisplay'));
     vi.useRealTimers();
   });
 
   it('masks entered digits, accepts only six, supports physical keys, and enables confirm at six digits', () => {
     const { document } = setup();
-    $(document, 'kioskCheckIn').click();
     for (const key of ['1', '2', '3']) press(document, key);
     expect($(document, 'kioskCodeDisplay').textContent).toBe('●●●○○○');
     expect($(document, 'kioskSubmit').disabled).toBe(true);
@@ -67,41 +64,37 @@ describe('entrance kiosk', () => {
 
   it('submits once, shows minimal masked confirmation via textContent, then resets automatically', async () => {
     const { document, calls } = setup({ response: { result: 'checked_in', status: 'late', student_label: '<img src=x>', at: '2026-11-16T07:05:00Z' } });
-    $(document, 'kioskCheckIn').click();
     for (const key of '482913') press(document, key);
     $(document, 'kioskSubmit').click();
     $(document, 'kioskSubmit').click();
     await vi.runAllTicks();
     await Promise.resolve();
-    expect(calls).toEqual([[TOKEN, 'check_in', '482913']]);
+    expect(calls).toEqual([[TOKEN, 'auto', '482913']]);
     expect($(document, 'kioskResult').hidden).toBe(false);
     expect($(document, 'kioskResultTitle').textContent).toBe('<img src=x> 학생');
     expect(document.querySelector('#kioskResult img')).toBeNull();
     expect($(document, 'kioskResultDetail').textContent).toBe('16:05 등원 확인 · 지각');
     expect(document.body.textContent).not.toContain('482913');
     vi.advanceTimersByTime(12_000);
-    expect($(document, 'kioskChoice').hidden).toBe(false);
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     expect($(document, 'kioskResult').hidden).toBe(true);
     expect($(document, 'kioskCodeDisplay').textContent).toBe('○○○○○○');
-    expect(document.activeElement).toBe($(document, 'kioskCheckIn'));
+    expect(document.activeElement).toBe($(document, 'kioskCodeDisplay'));
     vi.useRealTimers();
   });
 
-  it('returns to the choice screen with Escape and restores focus to the chosen action', () => {
+  it('clears the single keypad with Escape and restores focus to the masked display', () => {
     const { document } = setup();
-    $(document, 'kioskCheckOut').click();
     press(document, '1');
     document.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect($(document, 'kioskChoice').hidden).toBe(false);
-    expect(document.activeElement).toBe($(document, 'kioskCheckOut'));
-    $(document, 'kioskCheckOut').click();
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
+    expect(document.activeElement).toBe($(document, 'kioskCodeDisplay'));
     expect($(document, 'kioskCodeDisplay').textContent).toBe('○○○○○○');
     vi.useRealTimers();
   });
 
   it('shows a staff-help message on network failure without caching anything offline', async () => {
     const { document, storage } = setup({ response: () => Promise.reject(new Error('Failed to fetch')) });
-    $(document, 'kioskCheckIn').click();
     for (const key of '111222') press(document, key);
     $(document, 'kioskSubmit').click();
     await Promise.resolve(); await Promise.resolve();
@@ -114,12 +107,11 @@ describe('entrance kiosk', () => {
   it('requires one-time device setup when no registered token is stored and forgets a rejected token', async () => {
     const { document, storage, calls } = setup({ token: null, response: { result: 'device_not_registered' } });
     expect($(document, 'kioskSetup').hidden).toBe(false);
-    expect($(document, 'kioskChoice').hidden).toBe(true);
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(true);
     $(document, 'kioskSetupToken').value = '  a'.padEnd(66, 'b') + '  ';
     $(document, 'kioskSetupForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
     expect(storage.get('sequence.kiosk.deviceToken')).toBe('a'.padEnd(64, 'b'));
-    expect($(document, 'kioskChoice').hidden).toBe(false);
-    $(document, 'kioskCheckIn').click();
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     for (const key of '111222') press(document, key);
     $(document, 'kioskSubmit').click();
     await Promise.resolve(); await Promise.resolve();
@@ -146,8 +138,7 @@ describe('entrance kiosk stale responses', () => {
     return { ...ctx, pending };
   }
   const flush = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
-  const enter = (document, action, code) => {
-    $(document, action).click();
+  const enter = (document, _action, code) => {
     for (const key of code) press(document, key);
     $(document, 'kioskSubmit').click();
   };
@@ -157,17 +148,17 @@ describe('entrance kiosk stale responses', () => {
     enter(document, 'kioskCheckIn', '482913');
     expect(pending).toHaveLength(1);
     $(document, 'kioskBack').click();
-    expect($(document, 'kioskChoice').hidden).toBe(false);
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     const focusedBefore = document.activeElement;
     pending[0].resolve({ result: 'checked_in', status: 'present', student_label: '가○○', at: '2026-11-16T07:00:00Z' });
     await flush();
-    expect($(document, 'kioskChoice').hidden).toBe(false);
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     expect($(document, 'kioskResult').hidden).toBe(true);
     expect($(document, 'kioskResultTitle').textContent).toBe('');
     expect(document.body.textContent).not.toContain('가○○');
     expect(document.activeElement).toBe(focusedBefore);
     vi.advanceTimersByTime(12_000);
-    expect($(document, 'kioskChoice').hidden).toBe(false);
+    expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     expect([...storage.keys()]).toEqual(['sequence.kiosk.deviceToken']);
     vi.useRealTimers();
   });

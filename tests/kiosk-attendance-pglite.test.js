@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createOpsDb, seedClass, asActor, issueTestCode, testVerifier, STUDENT_PROFILE } from './helpers/ops-db.js';
 
-const CORE = ['20261115000000_kiosk_attendance_core.sql'];
+const CORE = ['20261115000000_kiosk_attendance_core.sql', '20261209000000_attendance_auto_kiosk.sql'];
 let db;
 afterEach(async () => { if (db) await db.close(); db = null; });
 
@@ -24,6 +24,46 @@ const kiosk = async (token, action, code, at, ip = '198.51.100.7') => (
 const coreSql = readFileSync(new URL('../supabase/migrations/20261115000000_kiosk_attendance_core.sql', import.meta.url), 'utf8');
 
 describe('kiosk attendance core migration', () => {
+  it('auto checks in once, refuses an immediate accidental checkout, then checks out near session end', async () => {
+    const s = await setup();
+    const entered = await kiosk(s.token, 'auto', s.code, START);
+    expect(entered).toMatchObject({ result: 'checked_in', status: 'present', student_label: '가○○' });
+
+    const repeated = await kiosk(s.token, 'auto', s.code, '2099-11-16T07:59:59Z');
+    expect(repeated).toMatchObject({ result: 'already_checked_in', status: 'present', at: '2099-11-16T07:00:00+00:00' });
+    expect((await db.query(`select checked_out_at from public.attendance_records where class_session_id=$1`, [s.session])).rows[0].checked_out_at).toBeNull();
+
+    const out = await kiosk(s.token, 'auto', s.code, '2099-11-16T08:00:00Z');
+    expect(out).toMatchObject({ result: 'checked_out', student_label: '가○○', at: '2099-11-16T08:00:00+00:00' });
+  }, 30_000);
+
+  it('auto refuses an ambiguous overlapping-session check-in without mutating either attendance', async () => {
+    const s = await setup();
+    const second = (await db.query(`select public.admin_create_class_session($1, '2099-11-16T08:10:00Z', '2099-11-16T09:30:00Z', 8) as id`, [s.group])).rows[0].id;
+    const result = await kiosk(s.token, 'auto', s.code, '2099-11-16T08:20:00Z');
+    expect(result).toEqual({ result: 'needs_staff' });
+    const rows = (await db.query(`select class_session_id, status, checked_in_at from public.attendance_records where student_id=$1 order by scheduled_at`, [s.student])).rows;
+    expect(rows).toEqual([
+      { class_session_id: s.session, status: 'scheduled', checked_in_at: null },
+      { class_session_id: second, status: 'scheduled', checked_in_at: null },
+    ]);
+  }, 30_000);
+
+  it('auto keeps same-day sessions separate and checks into the best remaining current session after checkout', async () => {
+    const s = await setup();
+    const second = (await db.query(`select public.admin_create_class_session($1, '2099-11-16T08:10:00Z', '2099-11-16T09:30:00Z', 8) as id`, [s.group])).rows[0].id;
+    await kiosk(s.token, 'auto', s.code, START);
+    expect((await kiosk(s.token, 'auto', s.code, '2099-11-16T08:00:00Z')).result).toBe('checked_out');
+    expect((await kiosk(s.token, 'auto', s.code, '2099-11-16T08:10:00Z')).result).toBe('checked_in');
+    const rows = (await db.query(`select class_session_id, checked_in_at, checked_out_at from public.attendance_records where student_id=$1 order by scheduled_at`, [s.student])).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].class_session_id).toBe(s.session);
+    expect(rows[0].checked_out_at).not.toBeNull();
+    expect(rows[1].class_session_id).toBe(second);
+    expect(rows[1].checked_in_at).not.toBeNull();
+    expect(rows[1].checked_out_at).toBeNull();
+  }, 30_000);
+
   it('checks in a scheduled student as late exactly at 15 minutes and returns only masked minimal data', async () => {
     const s = await setup();
     expect(s.code).toMatch(/^\d{6}$/);

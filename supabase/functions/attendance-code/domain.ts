@@ -14,7 +14,7 @@ const TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY_BYTES = 1024;
 const MAX_ISSUE_ATTEMPTS = 6;
-const KIOSK_ACTIONS = new Set(['check_in', 'check_out']);
+const KIOSK_ACTIONS = new Set(['auto', 'check_in', 'check_out']);
 const KIOSK_RESULT_KEYS = ['result', 'status', 'student_label', 'at'] as const;
 const TRIVIAL_CODES = new Set(['012345', '123456', '234567', '345678', '456789', '987654', '876543', '765432', '654321', '543210']);
 const SECRET_ERROR = 'attendance code secret is not configured';
@@ -25,7 +25,7 @@ type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<RpcResult>;
 type RandomFill = (array: Uint32Array) => Uint32Array;
 
 export type AttendanceRequest =
-  | { op: 'kiosk'; deviceToken: string; action: 'check_in' | 'check_out'; code: string }
+  | { op: 'kiosk'; deviceToken: string; action: 'auto' | 'check_in' | 'check_out'; code: string }
   | { op: 'issue'; studentId: string };
 
 export function readHmacSecret(env: EnvGetter): string {
@@ -85,7 +85,7 @@ export function parseAttendanceRequest(raw: unknown): AttendanceRequest | null {
     if (typeof deviceToken !== 'string' || !TOKEN_PATTERN.test(deviceToken)) return null;
     if (typeof action !== 'string' || !KIOSK_ACTIONS.has(action)) return null;
     if (typeof code !== 'string' || !CODE_PATTERN.test(code)) return null;
-    return { op: 'kiosk', deviceToken, action: action as 'check_in' | 'check_out', code };
+    return { op: 'kiosk', deviceToken, action: action as 'auto' | 'check_in' | 'check_out', code };
   }
   if (body.op === 'issue') {
     if (!hasExactKeys(body, ['op', 'student_id'])) return null;

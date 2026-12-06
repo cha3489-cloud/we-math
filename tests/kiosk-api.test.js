@@ -10,13 +10,13 @@ describe('kiosk browser boundary', () => {
   it('sends the six digits only to the attendance-code Edge Function over HTTPS with the publishable key', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ result: 'checked_in', status: 'present', student_label: '가○○', at: 'x' }), { status: 200 }));
     const call = createKioskCaller({ fetch, supabaseUrl: 'https://project.supabase.co', publishableKey: 'sb_publishable_test' });
-    await expect(call(TOKEN, 'check_in', '482913')).resolves.toMatchObject({ result: 'checked_in' });
+    await expect(call(TOKEN, 'auto', '482913')).resolves.toMatchObject({ result: 'checked_in' });
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('https://project.supabase.co/functions/v1/attendance-code');
     expect(init.method).toBe('POST');
     expect(init.headers.apikey).toBe('sb_publishable_test');
     expect(init.headers).not.toHaveProperty('Authorization');
-    expect(JSON.parse(init.body)).toEqual({ op: 'kiosk', device_token: TOKEN, action: 'check_in', code: '482913' });
+    expect(JSON.parse(init.body)).toEqual({ op: 'kiosk', device_token: TOKEN, action: 'auto', code: '482913' });
     expect(init.cache).toBe('no-store');
   });
 

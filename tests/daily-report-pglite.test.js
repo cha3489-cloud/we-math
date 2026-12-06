@@ -178,7 +178,6 @@ describe('daily report draft assembly', () => {
       '- 학습 계획: 확인 후 진행',
       '- 확인할 문제(학생 입력): 3, 7-2',
       '- 오늘 진행: p.31까지',
-      '- 재풀이: 추가 도움 필요',
       '- 마무리 목표(학생 체크): 일부 완료',
       '- 다음 시간 첫 할 일: 7번 조건 표시부터',
       '- 다음 문제(학생 입력): 8, 9',
@@ -188,6 +187,9 @@ describe('daily report draft assembly', () => {
     for (const canary of ['BLOCKEDNOTE', 'STUDENTNOTE', 'OWNERNOTE', PHONE, '9876', '오래된']) expect(text).not.toContain(canary);
     expect(Object.keys(d.source).sort()).toEqual(['attendance_status', 'caution', 'checkout', 'first_focus', 'homework_status', 'intervention', 'plan_response', 'problem_refs']);
     expect(d.source.intervention).not.toHaveProperty('blocked_note');
+    expect(d.source.intervention).not.toHaveProperty('redo_result');
+    expect(d.source.checkout).not.toHaveProperty('redo_result');
+    expect(d.rendered_body).not.toContain('재풀이');
     // Sources are read, never mutated or duplicated.
     const after = await all(`select count(*)::int n from public.session_interventions union all select count(*)::int from public.session_checkouts union all select count(*)::int from public.session_checkins`);
     expect(after).toEqual(before);
@@ -499,7 +501,7 @@ describe('existing parent messages after the daily report migration', () => {
   };
 
   it('private.is_draft_parent_message is unchanged for every existing type/status and excludes only daily_report', async () => {
-    db = await createOpsDb(OPS_MIGRATIONS.filter((m) => m !== MIGRATION));
+    db = await createOpsDb(OPS_MIGRATIONS.filter((m) => ![MIGRATION, '20261209010000_pause_redo_reporting.sql'].includes(m)));
     const before = await draftMatrix(TYPES);
     await db.close();
     db = null;
