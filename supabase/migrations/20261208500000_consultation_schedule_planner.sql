@@ -78,11 +78,12 @@ revoke all on function private.schedule_assignment_audit_data(public.schedule_as
 -- One row per occupied source interval. Converted inquiries are represented by their active
 -- enrollment/class schedule, not by their old planner decision, preventing double counting.
 create function private.schedule_occupancy_sources()
-returns table(source_key text, occupancy_status text, mix_label text, weekday smallint, start_time time, end_time time)
+returns table(source_key text, occupancy_status text, mix_label text, weekday smallint, start_time time, end_time time,
+  effective_from date, effective_to date)
 language sql stable security definer set search_path='' as $$
   select 'assignment:'||a.id::text, a.status,
     concat_ws(' · ',nullif(btrim(i.grade),''),a.course_title,a.unit_title),
-    s.weekday, s.start_time, s.end_time
+    s.weekday, s.start_time, s.end_time, '-infinity'::date, 'infinity'::date
   from public.schedule_assignments a
   join public.schedule_assignment_slots s on s.assignment_id=a.id
   join public.admission_inquiries i on i.id=a.inquiry_id
@@ -92,13 +93,14 @@ language sql stable security definer set search_path='' as $$
   select 'enrollment:'||e.id::text, 'confirmed',
     concat_ws(' · ',nullif(btrim(st.grade),''),c.name,g.name),
     cs.iso_weekday, cs.local_start_time,
-    (cs.local_start_time + make_interval(mins=>cs.duration_minutes))::time
+    (cs.local_start_time + make_interval(mins=>cs.duration_minutes))::time,
+    cs.effective_from,coalesce(cs.effective_to,'infinity'::date)
   from public.enrollments e
   join public.students st on st.id=e.student_id
   join public.courses c on c.id=e.course_id and c.is_active
   join public.class_groups g on g.id=e.class_group_id and g.is_active
   join public.class_schedules cs on cs.class_group_id=g.id and cs.active
-  where e.status='active' and cs.effective_from<=private.kst_today() and (cs.effective_to is null or cs.effective_to>=private.kst_today())
+  where e.status='active' and (cs.effective_to is null or cs.effective_to>=private.kst_today())
 $$;
 
 create function private.schedule_occupancy_json()
@@ -116,11 +118,13 @@ with grid as (
     count(s.source_key) filter(where s.occupancy_status in ('consulting','trial'))::int tentative
   from grid g left join private.schedule_occupancy_sources() s
     on s.weekday=g.weekday and s.start_time<g.end_time and s.end_time>g.start_time
+    and s.effective_from<=private.kst_today() and s.effective_to>=private.kst_today()
   group by g.weekday,g.start_time,g.end_time
 ), mixes as (
   select g.weekday,g.start_time,s.mix_label,count(*)::int n
   from grid g join private.schedule_occupancy_sources() s
     on s.weekday=g.weekday and s.start_time<g.end_time and s.end_time>g.start_time
+    and s.effective_from<=private.kst_today() and s.effective_to>=private.kst_today()
   group by g.weekday,g.start_time,s.mix_label
 )
 select coalesce(jsonb_agg(jsonb_build_object('weekday',x.weekday,'start_time',to_char(x.start_time,'HH24:MI'),
@@ -132,15 +136,18 @@ $$;
 
 create function private.schedule_capacity_exceeded()
 returns boolean language sql stable security definer set search_path='' as $$
+  -- Concurrent occupancy can change only when one source interval starts. Evaluate every
+  -- actual source/time/date start rather than the planner's display grid so legacy
+  -- Sunday/off-hour or future-effective class schedules cannot bypass the limit.
   select exists(
     select 1
-    from generate_series(1,6) d
-    cross join lateral generate_series(
-      case when d=6 then timestamp '2000-01-01 11:00' else timestamp '2000-01-01 15:00' end,
-      case when d=6 then timestamp '2000-01-01 19:30' else timestamp '2000-01-01 21:30' end,
-      interval '30 minutes') t
+    from private.schedule_occupancy_sources() boundary
     where (select count(*) from private.schedule_occupancy_sources() s
-      where s.weekday=d and s.start_time<(t+interval '30 minutes')::time and s.end_time>t::time)>6
+      where s.weekday=boundary.weekday
+        and s.start_time<=boundary.start_time
+        and s.end_time>boundary.start_time
+        and s.effective_from<=boundary.effective_from
+        and s.effective_to>=boundary.effective_from)>6
   )
 $$;
 

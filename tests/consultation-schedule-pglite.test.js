@@ -119,6 +119,40 @@ describe('consultation schedule planner rules and atomic capacity', () => {
     for (const row of guards.rows) expect(row.def).toContain('DEFERRABLE INITIALLY DEFERRED');
   }, 60_000);
 
+  it('rejects seven overlapping enrollments outside the planner display grid', async () => {
+    await boot();
+    const course = (await one(`insert into public.courses(name) values('격자 밖 과정') returning id`)).id;
+    const group = (await one(`insert into public.class_groups(course_id,name) values($1,'일요일반') returning id`, [course])).id;
+    await one(`select public.admin_create_class_schedule($1,7,'10:00',120,8,10,15,'2026-01-01',null) id`, [group]);
+
+    for (let n = 1; n <= 6; n += 1) {
+      const student = (await one(`select public.admin_create_student($1,'중2','','active',false,'','',null,'') id`, [`일요일학생${n}`])).id;
+      await db.query(`insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3)`, [student, course, group]);
+    }
+    const seventh = (await one(`select public.admin_create_student('일요일학생7','중2','','active',false,'','',null,'') id`)).id;
+    await expect(db.query(
+      `insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3)`,
+      [seventh, course, group],
+    )).rejects.toThrow(/schedule capacity exceeded/);
+  }, 60_000);
+
+  it('rejects future schedules that would activate above academy capacity', async () => {
+    await boot();
+    const course = (await one(`insert into public.courses(name) values('미래 과정') returning id`)).id;
+    const group = (await one(`insert into public.class_groups(course_id,name) values($1,'미래반') returning id`, [course])).id;
+    await one(`select public.admin_create_class_schedule($1,1,'15:00',120,8,10,15,'2027-01-05',null) id`, [group]);
+
+    for (let n = 1; n <= 6; n += 1) {
+      const student = (await one(`select public.admin_create_student($1,'중2','','active',false,'','',null,'') id`, [`미래학생${n}`])).id;
+      await db.query(`insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3)`, [student, course, group]);
+    }
+    const seventh = (await one(`select public.admin_create_student('미래학생7','중2','','active',false,'','',null,'') id`)).id;
+    await expect(db.query(
+      `insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3)`,
+      [seventh, course, group],
+    )).rejects.toThrow(/schedule capacity exceeded/);
+  }, 60_000);
+
   it('keeps occupancy at six when a scheduled inquiry is converted to enrollment', async () => {
     await boot();
     const ids = [];
