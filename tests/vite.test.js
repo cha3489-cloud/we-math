@@ -19,9 +19,17 @@ describe('Vite multi-page build', () => {
       'blogHomeworkRoutine',
       'consultation',
       'main',
+      'report',
       'student',
       'tablet',
     ]));
+    expect(config.build.rollupOptions.input.report).toBe(join(import.meta.dirname, '..', 'report', 'index.html'));
+  });
+  it('keeps the guardian report entry outside the generated blog input markers', () => {
+    const source = readFileSync(join(import.meta.dirname, '..', 'vite.config.js'), 'utf8');
+    const generatedBlocks = source.match(/generated-vite-input:[^\n]*:start[\s\S]*?generated-vite-input:[^\n]*:end/g) ?? [];
+    for (const block of generatedBlocks) expect(block).not.toContain('report/index.html');
+    expect(source).toContain("report: resolve(import.meta.dirname, 'report/index.html')");
   });
   it('keeps the tablet entry outside the generated blog input markers', () => {
     const source = readFileSync(join(import.meta.dirname, '..', 'vite.config.js'), 'utf8');
@@ -43,6 +51,15 @@ describe('Vite multi-page build', () => {
       const javascript = readJavaScript(outDir);
       expect(javascript).toContain('tcpitbsrfouwmfkkdqhg.supabase.co');
       expect(javascript).toContain('sb_publishable_');
+      // The guardian share route is emitted as its own page with its no-referrer policy intact.
+      const reportHtml = readFileSync(join(outDir, 'report', 'index.html'), 'utf8');
+      expect(reportHtml).toMatch(/name=["']?referrer["']? content=["']?no-referrer/);
+      expect(reportHtml).not.toMatch(/googletagmanager|gtag\(/);
+      const headers = readFileSync(join(outDir, '_headers'), 'utf8');
+      expect(headers).toContain('/report/*');
+      expect(headers).toContain('Cache-Control: no-store');
+      expect(headers).toContain('Referrer-Policy: no-referrer');
+      expect(headers).toContain('X-Robots-Tag: noindex, nofollow');
     } finally {
       if (previousUrl === undefined) delete process.env.VITE_SUPABASE_URL; else process.env.VITE_SUPABASE_URL = previousUrl;
       if (previousKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY; else process.env.VITE_SUPABASE_ANON_KEY = previousKey;

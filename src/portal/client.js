@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase-config.js';
 
-export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://tcpitbsrfouwmfkkdqhg.supabase.co';
-export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_-i657_vcEQefJ-SO6eIVPQ_fZLXYwdb';
+export { SUPABASE_ANON_KEY, SUPABASE_URL };
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 export function isMissingFeedbackSourceColumn(error) {
   return error?.code === '42703' && String(error?.message || '').includes('auto_composed');

@@ -446,3 +446,27 @@ body.admin-authenticated::before,body.admin-authenticated::after{display:none}
 .daily-report-preview{display:grid;gap:8px;padding:12px;border:2px solid #c9d6d3;border-radius:12px}
 .daily-report-preview-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width: 640px){.daily-report-actions{display:grid;grid-template-columns:1fr}.daily-report-actions button{width:100%}.daily-report-source{grid-template-columns:1fr}.session-pilot-report{width:100%}.daily-report-preview button,.daily-report-source-changed button{width:100%}}
+/* Student overview: next class + 28-day learning record (student/index.html #studentOverview) */
+.student-overview{display:grid;gap:12px;min-width:0;margin:22px 0 26px;word-break:keep-all;overflow-wrap:anywhere}
+.overview-heading h2{margin:0;font-size:1.25rem}
+.overview-status{margin:0;color:var(--muted);font-weight:700}
+.overview-status:empty{display:none}
+.student-overview[data-state=error] .overview-status{color:var(--coral)}
+.overview-grid{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:12px;min-width:0}
+.overview-card{min-width:0;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+.overview-card h3{margin:0 0 10px;font-size:1rem}
+.overview-card h3 small{color:var(--muted);font-size:.78rem;font-weight:700}
+.overview-next-time{margin:0;font-size:1.12rem;font-weight:900;color:var(--navy)}
+.overview-record-list{display:grid;gap:10px;margin:0}
+.overview-record{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;align-items:baseline}
+.overview-record dt{font-weight:800;color:var(--muted)}
+.overview-record dd{display:grid;gap:2px;min-width:0;margin:0}
+.overview-record dd small{color:var(--muted);font-size:.8rem}
+@media(max-width:640px){.overview-grid{grid-template-columns:1fr}.overview-card{padding:16px}.overview-record{grid-template-columns:1fr;gap:2px}}
+/* Daily report guardian share link (admin workbench) */
+.daily-report-share{display:grid;gap:8px;padding:12px;border:1px dashed #c9d6d3;border-radius:12px}
+.daily-report-share p{margin:0}
+.daily-report-share-result{display:grid;gap:8px}
+.daily-report-share-fallback{display:grid;gap:4px;font-weight:700}
+.daily-report-share-fallback input{box-sizing:border-box;width:100%;max-width:100%;min-height:44px;font:inherit}
+@media (max-width: 640px){.daily-report-share button{width:100%}}

@@ -36,6 +36,18 @@ export const CHAIN = [
 export async function createOpsDb(extra = [], { supabaseDefaultPrivileges = false } = {}) {
   const db = new PGlite();
   await db.exec(`create role authenticated; create role anon; create role service_role;`);
+  // PGlite 0.3 does not bundle pgcrypto. Production Supabase does, so provide only the
+  // fully-qualified random-byte primitive used by the migration. Three core UUIDv4 values
+  // are test entropy; this shim is never shipped or used as production token generation.
+  await db.exec(`
+    create schema extensions;
+    create function extensions.gen_random_bytes(p_length integer) returns bytea language plpgsql volatile set search_path = '' as $$
+    begin
+      if p_length < 1 or p_length > 32 then raise exception 'test random length out of range'; end if;
+      return substring(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text || gen_random_uuid()::text, 'UTF8')) from 1 for p_length);
+    end;
+    $$;
+  `);
   if (supabaseDefaultPrivileges) {
     await db.exec(`
       alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
@@ -148,4 +160,5 @@ export const OPS_MIGRATIONS = [
   '20261205000000_admissions_enrollment.sql',
   '20261206000000_student_360_detail.sql',
   '20261207000000_daily_report.sql',
+  '20261208000000_student_guardian_records.sql',
 ];

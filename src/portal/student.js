@@ -8,8 +8,11 @@ import {
   authErrorMessage,
 } from './domain.js';
 import { currentUserOrNull, signIn, signOut } from '../auth.js';
+import { bindStudentOverview } from './student-overview.js';
 
 const byId = (id) => document.getElementById(id);
+// 다음 수업 + 최근 4주 학습기록: self-only RPC, latest request only, 실패해도 과제 화면은 그대로.
+const overview = bindStudentOverview(document, { client: supabase });
 const showError = (el, message) => { el.textContent = message || ''; };
 
 async function requireStudent(user) {
@@ -88,7 +91,7 @@ async function loadDashboard(user) {
   if (profileError) throw profileError;
   if (profile.must_change_pin) {
     byId('login').hidden = true; byId('logout').hidden = false;
-    byId('dashboard').hidden = true; byId('pinChange').hidden = false; return;
+    byId('dashboard').hidden = true; byId('pinChange').hidden = false; overview.invalidate(); return;
   }
   let result = await assignmentsQuery(ASSIGNMENTS_SELECT, user.id);
   if (isMissingFeedbackSourceColumn(result.error)) {
@@ -98,6 +101,7 @@ async function loadDashboard(user) {
   byId('studentName').textContent = profile.name;
   renderGroups(result.data || [], user.id);
   byId('dashboard').hidden = false;
+  void overview.load();
   byId('login').hidden = true; byId('logout').hidden = false;
   byId('pinChange').hidden = true;
 }
@@ -310,7 +314,7 @@ byId('pinChangeForm').addEventListener('submit', async (event) => {
     form.reset(); await loadDashboard(result.user);
   } catch (error) { showError(output, authErrorMessage(error)); } finally { button.disabled = false; }
 });
-byId('logout').addEventListener('click', async () => { await signOut(); location.reload(); });
+byId('logout').addEventListener('click', async () => { overview.invalidate(); await signOut(); location.reload(); });
 
 try {
   const currentUser = await currentUserOrNull();

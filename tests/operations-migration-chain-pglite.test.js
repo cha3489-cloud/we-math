@@ -14,7 +14,7 @@ const migrationsDir = new URL('../supabase/migrations/', import.meta.url);
 // Objects created by the test harness itself, not by any migration under test.
 const STUB_TABLES = new Set(['profiles', 'user_roles']);
 const STUB_FUNCTIONS = new Set(['is_admin()']);
-const ANON_RPC = ['kiosk_mask_name(text)', 'learning_device_today_plan(text)', 'makeup_offer_select(text,uuid)', 'makeup_offer_view(text)'];
+const ANON_RPC = ['kiosk_mask_name(text)', 'learning_device_today_plan(text)', 'makeup_offer_select(text,uuid)', 'makeup_offer_view(text)', 'read_shared_daily_report(text)'];
 // Pre-existing column-level admin edit grants from 20261028000000; everything else is RPC-only.
 const AUTHENTICATED_WRITABLE = ['attendance_records', 'makeup_plans'];
 
