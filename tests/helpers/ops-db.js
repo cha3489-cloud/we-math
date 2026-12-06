@@ -161,4 +161,5 @@ export const OPS_MIGRATIONS = [
   '20261206000000_student_360_detail.sql',
   '20261207000000_daily_report.sql',
   '20261208000000_student_guardian_records.sql',
+  '20261208500000_consultation_schedule_planner.sql',
 ];

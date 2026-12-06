@@ -22,6 +22,7 @@ import { areAttendanceBackendErrorsMissing, attendanceNextAction, isAttendanceBa
 import { bindTodayOperations } from './kiosk-operations.js';
 import { bindSessionPilotAdmin } from './session-pilot-admin.js';
 import { bindAdmissionsAdmin } from './admissions-admin.js';
+import { bindConsultationScheduleAdmin } from './consultation-schedule-admin.js';
 import calendarData from './school-calendar-data.json';
 import { bindSchoolCalendar } from './school-calendar.js';
 import { bindStudentRegistry } from './student-registry.js';
@@ -117,6 +118,19 @@ function refreshAdmissions(navigation) {
   }
   return admissionsAdmin.refresh();
 }
+// 상담 후 학습시간 배정: 기존 수강·고정 시간표는 읽어 정원에 합산하지만 변경하지 않는다.
+let consultationScheduleAdmin = null;
+let consultationScheduleNavigation = null;
+function refreshConsultationSchedule(navigation) {
+  consultationScheduleNavigation = navigation;
+  if (!consultationScheduleAdmin) {
+    consultationScheduleAdmin = bindConsultationScheduleAdmin(document, {
+      client: supabase,
+      isCurrent: () => isCurrentAdminNavigation(consultationScheduleNavigation),
+    });
+  }
+  return consultationScheduleAdmin.refresh();
+}
 function updateTodayFlow() {
   byId('todayFlowReviewCount').textContent = String(operationsSummary.counts.submitted) + '건';
   byId('todayFlowManageCount').textContent = '후속 ' + operationsSummary.actionItems.length + '건 · 학생 ' + operationsSummary.studentItems.length + '명';
@@ -130,6 +144,7 @@ async function switchTab(tab, target = '') {
   const dashboard = tab === 'dashboard';
   const attendance = tab === 'attendance';
   const admissions = tab === 'admissions';
+  const consultationSchedule = tab === 'consultation-schedule';
   const review = tab === 'review';
   const manage = tab === 'manage';
   const questions = tab === 'questions';
@@ -144,6 +159,7 @@ async function switchTab(tab, target = '') {
     if (dashboard) await Promise.all([refreshTodayOperations(navigation), refreshSessionPilot(navigation)]);
     if (attendance) await loadAttendanceOperations(navigation);
     if (admissions) await refreshAdmissions(navigation);
+    if (consultationSchedule) await refreshConsultationSchedule(navigation);
     if (manage) await Promise.all([loadUsers(), loadWorkflows(), loadOperationsSummary()]);
     if (questions) await loadQuestionInbox();
   } catch (error) {

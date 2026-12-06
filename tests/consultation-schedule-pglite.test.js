@@ -1,0 +1,130 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createOpsDb, asActor, OPS_MIGRATIONS, ADMIN, STUDENT_PROFILE } from './helpers/ops-db.js';
+
+const MIGRATION = '20261208500000_consultation_schedule_planner.sql';
+const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+let db;
+afterEach(async () => { if (db) await db.close(); db = null; });
+const one = async (sql, params = []) => (await db.query(sql, params)).rows[0];
+
+async function boot() {
+  db = await createOpsDb(OPS_MIGRATIONS.includes(MIGRATION) ? OPS_MIGRATIONS : [...OPS_MIGRATIONS, MIGRATION], { supabaseDefaultPrivileges: true });
+  await asActor(db);
+}
+async function inquiry(n = 1) {
+  const id = (await one(`select public.admin_create_admission_inquiry($1,'학생'||$2,'중2','보호자','01011110000','') id`, [uuid(n), String(n)])).id;
+  let revision = (await one(`select revision from public.admission_inquiries where id=$1`, [id])).revision;
+  await db.query(`select public.admin_transition_admission($1,$2,'consult_scheduled','2026-12-10T07:00:00Z',null)`, [id, revision]);
+  revision = (await one(`select revision from public.admission_inquiries where id=$1`, [id])).revision;
+  await db.query(`select public.admin_transition_admission($1,$2,'consulted',null,null)`, [id, revision]);
+  return id;
+}
+const basic = [
+  { weekday: 1, start_time: '15:00' }, { weekday: 3, start_time: '17:30' }, { weekday: 5, start_time: '20:00' },
+];
+const intensive = [
+  { weekday: 2, start_time: '15:30' }, { weekday: 4, start_time: '19:00' }, { weekday: 6, start_time: '11:00' },
+];
+async function save({ request = 100, id, expected = 0, mode = 'basic', status = 'consulting', reviewed = true, slots = basic, course = '중2 수학', unit = '일차함수' }) {
+  return (await one(`select public.admin_save_schedule_assignment($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) v`,
+    [uuid(request), id, expected, course, unit, mode, status, reviewed, JSON.stringify(slots)])).v;
+}
+
+describe('consultation schedule planner security', () => {
+  it('is admin-only, enables RLS, revokes direct writes and fixes definer search paths', async () => {
+    await boot();
+    const id = await inquiry();
+    for (const actor of [{ uid: STUDENT_PROFILE, admin: false }, { uid: null, admin: false }, { uid: null, admin: true }]) {
+      await asActor(db, actor);
+      await expect(db.query(`select public.admin_schedule_planner()`)).rejects.toThrow(/admin required/);
+      await expect(db.query(`select public.admin_save_schedule_assignment($1,$2,0,'과정','단원','basic','consulting',true,$3::jsonb)`, [uuid(90), id, JSON.stringify(basic)])).rejects.toThrow(/admin required/);
+    }
+    await asActor(db);
+    const grants = await one(`select
+      has_table_privilege('anon','public.schedule_assignments','select,insert,update,delete') anon_any,
+      has_table_privilege('authenticated','public.schedule_assignments','insert,update,delete,truncate') auth_write,
+      has_table_privilege('authenticated','public.schedule_assignments','select') auth_read,
+      (select relrowsecurity from pg_class where oid='public.schedule_assignments'::regclass) rls`);
+    expect(grants).toEqual({ anon_any: false, auth_write: false, auth_read: true, rls: true });
+    const unsafe = (await db.query(`select proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and proname like 'admin_%schedule_%' and coalesce(array_to_string(proconfig,','),'') not like '%search_path=%'`)).rows;
+    expect(unsafe).toEqual([]);
+  }, 60_000);
+});
+
+describe('consultation schedule planner rules and atomic capacity', () => {
+  it('enforces exact mode slots, hours, 30-minute starts and explicit mix review', async () => {
+    await boot(); const id = await inquiry();
+    await expect(save({ id, slots: basic.slice(0, 2) })).rejects.toThrow(/basic mode requires exactly 3 weekdays/);
+    await expect(save({ id, slots: [...basic.slice(0, 2), { weekday: 6, start_time: '11:00' }] })).rejects.toThrow(/basic mode requires exactly 3 weekdays/);
+    await expect(save({ id, mode: 'intensive', slots: intensive.slice(0, 2) })).rejects.toThrow(/intensive mode requires 2 weekdays and Saturday/);
+    await expect(save({ id, slots: [{ weekday: 1, start_time: '14:30' }, ...basic.slice(1)] })).rejects.toThrow(/slot outside operating hours/);
+    await expect(save({ id, slots: [{ weekday: 1, start_time: '15:15' }, ...basic.slice(1)] })).rejects.toThrow(/30-minute starts required/);
+    await expect(save({ id, reviewed: false })).rejects.toThrow(/course mix review required/);
+    expect(await save({ id })).toMatchObject({ result: 'saved', assignment: { revision: 1, status: 'consulting', mode: 'basic' }, occupancy: expect.any(Array) });
+    expect(await save({ request: 101, id, expected: 1, mode: 'intensive', slots: intensive, status: 'paused', reviewed: false })).toMatchObject({ assignment: { revision: 2, status: 'paused' } });
+  }, 60_000);
+
+  it('fails closed above six, excludes paused/ended, and returns interval occupancy plus course mix', async () => {
+    await boot();
+    const ids = [];
+    for (let n = 1; n <= 7; n += 1) ids.push(await inquiry(n));
+    for (let n = 0; n < 6; n += 1) await save({ request: 200 + n, id: ids[n], status: ['consulting', 'trial', 'confirmed'][n % 3] });
+    const view = await one(`select public.admin_schedule_planner() v`);
+    const monday = view.v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    expect(monday).toMatchObject({ confirmed: 2, tentative: 4, remaining: 0 });
+    expect(monday.mix).toEqual(expect.arrayContaining([expect.objectContaining({ label: '중2 · 중2 수학 · 일차함수', count: 6 })]));
+    await expect(save({ request: 299, id: ids[6] })).rejects.toThrow(/schedule capacity exceeded/);
+    await save({ request: 300, id: ids[0], expected: 1, status: 'paused', reviewed: false });
+    expect(await save({ request: 301, id: ids[6] })).toMatchObject({ result: 'saved' });
+    await save({ request: 302, id: ids[1], expected: 1, status: 'ended', reviewed: false });
+    const after = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    expect(after).toMatchObject({ confirmed: 2, tentative: 3, remaining: 1 });
+  }, 60_000);
+
+  it('uses revision CAS and payload-bound request idempotency', async () => {
+    await boot(); const id = await inquiry();
+    const first = await save({ request: 400, id });
+    expect(await save({ request: 400, id })).toEqual(first);
+    await expect(save({ request: 400, id, course: '다른 과정' })).rejects.toThrow(/schedule request conflict/);
+    await expect(save({ request: 401, id, expected: 9 })).rejects.toThrow(/schedule assignment changed/);
+    expect((await one(`select count(*)::int n from public.schedule_assignments`)).n).toBe(1);
+  }, 60_000);
+
+  it('counts active enrollments on recurring class schedules and does not double-count converted inquiries', async () => {
+    await boot();
+    const course = (await one(`insert into public.courses(name) values('기존 과정') returning id`)).id;
+    const group = (await one(`insert into public.class_groups(course_id,name) values($1,'A반') returning id`, [course])).id;
+    const schedule = (await one(`select public.admin_create_class_schedule($1,1,'15:00',120,8,10,15,'2026-01-01',null) id`, [group])).id;
+    for (let n = 0; n < 2; n += 1) {
+      const student = (await one(`select public.admin_create_student($1,'중2','','active',false,'','',null,'') id`, ['재원' + n])).id;
+      await db.query(`insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3)`, [student, course, group]);
+    }
+    const id = await inquiry();
+    await save({ request: 500, id, status: 'confirmed' });
+    let row = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    expect(row).toMatchObject({ confirmed: 3, remaining: 3 });
+    expect(row.mix).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '중2 · 기존 과정 · A반', count: 2 }),
+      expect.objectContaining({ label: '중2 · 중2 수학 · 일차함수', count: 1 }),
+    ]));
+    const student = (await one(`select public.admin_create_student('전환학생','중2','','active',false,'','',null,'') id`)).id;
+    const enrollment = (await one(`insert into public.enrollments(student_id,course_id,class_group_id) values($1,$2,$3) returning id`, [student, course, group])).id;
+    await db.exec(`set session_replication_role=replica`);
+    await db.query(`update public.admission_inquiries set state='enrolled', converted_student_id=$2,converted_enrollment_id=$3,converted_schedule_id=$4,converted_by=$5,converted_at=now() where id=$1`, [id, student, enrollment, schedule, ADMIN]);
+    await db.exec(`set session_replication_role=origin`);
+    row = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    expect(row).toMatchObject({ confirmed: 3, remaining: 3 });
+    await db.query(`update public.enrollments set status='completed', ended_on=current_date where id=$1`, [enrollment]);
+    row = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    expect(row).toMatchObject({ confirmed: 2, remaining: 4 });
+  }, 60_000);
+
+  it('stores only privacy-safe audit allowlist fields and makes audit immutable', async () => {
+    await boot(); const id = await inquiry(); await save({ request: 600, id, course: '비밀과정', unit: '비밀단원' });
+    const audit = await one(`select id,after_data from public.schedule_assignment_audit order by id desc limit 1`);
+    expect(audit.after_data).toMatchObject({ inquiry_id: id, status: 'consulting', mode: 'basic', revision: 1 });
+    expect(JSON.stringify(audit.after_data)).not.toContain('비밀과정');
+    expect(JSON.stringify(audit.after_data)).not.toContain('비밀단원');
+    await expect(db.query(`delete from public.schedule_assignment_audit where id=$1`, [audit.id])).rejects.toThrow(/immutable/);
+  }, 60_000);
+});
