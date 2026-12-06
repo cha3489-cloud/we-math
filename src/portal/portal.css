@@ -431,3 +431,18 @@ body.admin-authenticated::before,body.admin-authenticated::after{display:none}
 .student-360-section [data-role=more]{width:100%;min-height:44px}.student-registry-edit-panel{margin:0 0 12px}.student-registry-edit-panel>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;font-size:13px}.student-registry-edit-panel[open]>summary{margin-bottom:10px}
 @media (max-width:900px){.student-registry-layout{grid-template-columns:1fr}.student-registry-detail{max-height:none;overflow:visible}.student-360-facts{grid-template-columns:76px minmax(0,1fr)}}
 @media (max-width:640px){.student-360-head{flex-wrap:wrap}.student-360-head button,#student360Retry{width:100%}.student-360-facts{grid-template-columns:1fr}.student-360-facts dd{margin-bottom:4px}.student-360-section{padding:4px 8px}}
+.session-pilot-report{min-height:44px;justify-self:start}
+.session-pilot-report-status:empty{display:none}
+.daily-report-workbench{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.daily-report-workbench button{min-height:48px;padding:0 16px}
+.daily-report-workbench textarea{box-sizing:border-box;width:100%;max-width:100%;min-height:200px;font:inherit;line-height:1.5;padding:10px;resize:vertical}
+.daily-report-workbench textarea[readonly]{background:#f4f7f6}
+.daily-report-editor-label{font-weight:700}
+.daily-report-source{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;padding:10px;border-radius:10px;background:#f4f7f6}
+.daily-report-source dd{margin:0}
+.daily-report-source-changed{display:grid;gap:8px;padding:10px;border-radius:10px;background:#fff1d6;color:#7a4b00}
+.daily-report-source-changed p{margin:0}
+.daily-report-actions{display:flex;flex-wrap:wrap;gap:8px}
+.daily-report-preview{display:grid;gap:8px;padding:12px;border:2px solid #c9d6d3;border-radius:12px}
+.daily-report-preview-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width: 640px){.daily-report-actions{display:grid;grid-template-columns:1fr}.daily-report-actions button{width:100%}.daily-report-source{grid-template-columns:1fr}.session-pilot-report{width:100%}.daily-report-preview button,.daily-report-source-changed button{width:100%}}

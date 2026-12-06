@@ -67,6 +67,15 @@ describe('admin today operations', () => {
     expect(document.querySelector('#todayOpsList article').textContent).toContain('자동 알림 제외');
   });
 
+  it('labels a failed daily report in the failed-message queue without exposing body or edit controls', async () => {
+    const { document } = setup({ rpc: { admin_today_operations: { data: { ...snapshot(), failed_messages: [{ id: 'm9', student_name: '김하나', message_type: 'daily_report', failure_code: 'retry_exhausted', manual_followup_at: null }] }, error: null } } });
+    await flush();
+    document.querySelector('[data-bucket="message_failed"]').click();
+    const card = document.querySelector('#todayOpsList article');
+    expect(card.textContent).toContain('데일리 리포트 알림 실패');
+    expect([...card.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['수동 연락 완료']);
+  });
+
   it('records manual arrival with actual time and reason, then refreshes', async () => {
     const { document, calls } = setup({ rpc: { admin_record_manual_arrival: { data: { status: 'late' }, error: null } } });
     await flush();

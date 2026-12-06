@@ -3,17 +3,19 @@
 // Recording an intervention never confirms plan items or approves new progress: the learning-plan
 // student-submit → teacher-confirm → owner next-progress approval flow stays separate.
 import { kstTimeText } from '../kiosk/rules.js';
-import { createRefreshCoordinator, mutationErrorCopy, REFRESH_FAILED_COPY } from './operations-dashboard.js';
+import { createRefreshCoordinator, mutationErrorCopy, REFRESH_APPLIED, REFRESH_FAILED_COPY } from './operations-dashboard.js';
 import {
   PRIORITY_COPY, STATE_COPY, ADMIN_REDO_OPTIONS, BLOCKED_OPTIONS, buildInterventionArgs, cautionLabel, focusLabel, goalLabel,
   homeworkLabel, isSessionPilotBackendMissing, kstLessonDate, metricsRows, planResponseLabel, recommendedAction, sortQueue,
   studentRedoLabel,
 } from './session-pilot.js';
+import { isDailyReportBackendMissing, isReportStatusList, reportCardAction } from './daily-report.js';
+import { bindDailyReportWorkbench } from './daily-report-admin.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const optionLabel = (options, value) => options.find(([v]) => v === value)?.[1] || '';
 
-export function bindSessionPilotAdmin(document, { client, isCurrent = () => true, newRequestId = () => globalThis.crypto.randomUUID(), now = () => new Date() }) {
+export function bindSessionPilotAdmin(document, { client, isCurrent = () => true, getGeneration = () => 0, newRequestId = () => globalThis.crypto.randomUUID(), now = () => new Date() }) {
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -21,7 +23,10 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const state = { setting: null, items: [], selected: null, pending: null, busy: false, destroyed: false };
+  // reports: per-checkin daily report state; reportBackend: 'ready' | 'error' (read failed/malformed) | 'missing' (migration not applied).
+  // intent: intervention selection generation. Any open/close/report transition/teardown bumps it, so an
+  // in-flight intervention write can only touch the screen while its own selection is still current.
+  const state = { setting: null, items: [], selected: null, pending: null, busy: false, destroyed: false, reports: new Map(), reportBackend: 'error', intent: 0 };
   const active = () => !state.destroyed && isCurrent();
   const setResult = (text) => { byId('sessionPilotAdminResult').textContent = text; };
 
@@ -31,22 +36,39 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     return response?.data;
   }
 
+  // Report state never fails the pilot load: a missing or failing report backend only changes card actions.
+  // Anything but a valid list (or the exact not-deployed RPC) fails report actions closed.
+  async function loadReports(day) {
+    try {
+      const list = await call('admin_daily_report_queue_status', { p_lesson_date: day });
+      return isReportStatusList(list) ? { backend: 'ready', list } : { backend: 'error', list: [] };
+    } catch (error) {
+      return { backend: isDailyReportBackendMissing(error) ? 'missing' : 'error', list: [] };
+    }
+  }
+
   async function load() {
     const today = now();
-    const [setting, queue] = await Promise.all([call('admin_session_pilot_setting'), call('admin_session_pilot_queue', { p_lesson_date: kstLessonDate(today) })]);
+    const [setting, queue, reports] = await Promise.all([
+      call('admin_session_pilot_setting'), call('admin_session_pilot_queue', { p_lesson_date: kstLessonDate(today) }), loadReports(kstLessonDate(today)),
+    ]);
     let metrics = null;
     try {
       metrics = await call('admin_session_pilot_metrics', { p_from: kstLessonDate(new Date(today.getTime() - 13 * DAY_MS)), p_to: kstLessonDate(today) });
     } catch {
       metrics = null;
     }
-    return { setting, queue, metrics };
+    return { setting, queue, metrics, reports };
   }
+
+  const workbench = bindDailyReportWorkbench(document, { client, isCurrent: active, getGeneration, onCommitted: () => refreshedAfterCommit() });
 
   const coordinator = createRefreshCoordinator((data) => {
     if (!active()) return;
     state.setting = data.setting;
     state.items = sortQueue(data.queue?.items);
+    state.reportBackend = data.reports?.backend || 'error';
+    state.reports = new Map((data.reports?.list || []).map((entry) => [entry.checkin_id, entry]));
     byId('sessionPilotAdminNotice').hidden = true;
     byId('sessionPilotAdminError').textContent = '';
     render(data.metrics);
@@ -69,12 +91,11 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     }
   }
 
-  // After a committed write: false only when this post-commit refresh was the latest one and failed.
-  // Superseded by a newer refresh (which then owns the screen and its own error) is not a failure.
+  // After a committed write: returns the exact refresh outcome. Superseded is truthful success copy
+  // for the committed write, but cannot authorize a follow-on action from stale report status.
   async function refreshedAfterCommit() {
     try {
-      await coordinator.refreshOutcome(load); // 'applied' or 'superseded' — both mean nothing failed for this caller
-      return true;
+      return await coordinator.refreshOutcome(load);
     } catch {
       return false;
     }
@@ -120,7 +141,14 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     const list = el('ul');
     list.append(...detailLines(item).map((line) => el('li', '', line)));
     details.append(el('summary', '', '세부'), list);
-    li.append(head, current, action, record, details);
+    const reportAction = reportCardAction(state.reports.get(item.checkin_id), state.reportBackend);
+    const report = el('button', 'secondary small session-pilot-report', reportAction.label);
+    report.type = 'button';
+    report.disabled = reportAction.disabled;
+    report.setAttribute('aria-controls', 'dailyReportWorkbench');
+    report.addEventListener('click', () => { closeForm(); workbench.open(item); });
+    const reportStatus = el('span', 'meta session-pilot-report-status', reportAction.status);
+    li.append(head, current, action, record, report, reportStatus, details);
     return li;
   }
 
@@ -128,7 +156,15 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     const toggle = byId('sessionPilotEnabled');
     toggle.disabled = false;
     toggle.checked = state.setting?.enabled === true;
+    // A re-render (e.g. a background refresh after an older write) keeps focus on the same card button.
+    const focused = document.activeElement;
+    const focusedCard = focused?.closest?.('#sessionPilotQueue > li');
+    const role = focusedCard && ['session-pilot-record', 'session-pilot-report'].find((c) => focused.classList.contains(c));
     byId('sessionPilotQueue').replaceChildren(...state.items.map(card));
+    if (role && !focused.isConnected) {
+      const again = [...byId('sessionPilotQueue').children].find((li) => li.dataset.checkinId === focusedCard.dataset.checkinId);
+      again?.querySelector('.' + role)?.focus();
+    }
     byId('sessionPilotQueueEmpty').hidden = state.items.length > 0;
     const dl = byId('sessionPilotMetrics');
     if (metrics) {
@@ -140,6 +176,7 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
       closeForm();
       setResult('선택한 학생이 대기열에서 사라져 선택을 해제했습니다.');
     }
+    if (workbench.sync(state.items)) setResult('선택한 학생이 대기열에서 사라져 리포트 편집을 닫았습니다.');
   }
 
   function resetFormFields() {
@@ -150,6 +187,8 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
 
   function openForm(item) {
     if (!active()) return;
+    state.intent += 1;
+    workbench.close({ focus: false });
     if (state.selected?.checkin_id !== item.checkin_id) resetFormFields();
     state.selected = { checkin_id: item.checkin_id, student_name: item.student_name };
     // A write that may have committed keeps its request id until a success, so retries are idempotent.
@@ -172,6 +211,7 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
   }
 
   function closeForm() {
+    state.intent += 1;
     state.selected = null;
     byId('sessionPilotInterventionForm').hidden = true;
     byId('sessionPilotInterventionTitle').textContent = '';
@@ -179,7 +219,12 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
 
   async function submitIntervention() {
     if (state.busy || !active() || !state.selected) return;
+    // Immutable target and intent captured before any await.
+    const intent = state.intent;
+    const generation = getGeneration();
+    const own = () => active() && state.intent === intent && getGeneration() === generation;
     const target = state.selected.checkin_id;
+    const targetName = state.selected.student_name;
     const requestId = state.pending?.checkinId === target ? state.pending.requestId : newRequestId();
     state.pending = { checkinId: target, requestId };
     const checked = (name) => document.querySelector(`input[name=${name}]:checked`)?.value;
@@ -200,18 +245,27 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     } catch (error) {
       state.busy = false;
       byId('sessionPilotInterventionSubmit').disabled = false;
-      if (active()) setResult(mutationErrorCopy(error));
+      if (own()) setResult(mutationErrorCopy(error));
       return;
     }
     state.busy = false;
     byId('sessionPilotInterventionSubmit').disabled = false;
     if (state.pending?.requestId === requestId) state.pending = null;
     if (!active()) return;
-    if (state.selected?.checkin_id === target) closeForm();
-    const refreshed = await refreshedAfterCommit();
-    if (!active()) return;
-    setResult(refreshed ? '개입 기록을 저장했습니다.' : REFRESH_FAILED_COPY);
+    // The admin closed the form, chose another card/report, or reopened it meanwhile: the write committed,
+    // so the shared queue refreshes, but the newer selection's feedback, focus and form are left alone.
+    if (!own()) { await refreshedAfterCommit(); return; }
+    closeForm();
+    const after = state.intent;
+    const refreshOutcome = await refreshedAfterCommit();
+    if (!active() || state.intent !== after) return;
+    setResult(refreshOutcome ? '개입 기록을 저장했습니다.' : REFRESH_FAILED_COPY);
     restoreFocus(target);
+    // The same check-in's report draft opens next, built from what was just recorded (no re-typing).
+    // Only when the report backend is confirmed present; an existing draft is returned unchanged.
+    if (refreshOutcome === REFRESH_APPLIED && state.reportBackend === 'ready' && !state.selected && state.items.some((i) => i.checkin_id === target)) {
+      workbench.open({ checkin_id: target, student_name: targetName });
+    }
   }
 
   async function toggle() {
@@ -249,6 +303,17 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
   byId('sessionPilotEnabled').addEventListener('change', toggle);
   byId('sessionPilotRefresh').addEventListener('click', onRefresh);
 
+  // Called when the admin shell enters a new navigation generation. It closes all screen-local
+  // selection state before the new dashboard refresh, so an old continuation cannot reappear.
+  function invalidate() {
+    state.intent += 1;
+    state.selected = null;
+    byId('sessionPilotInterventionForm').hidden = true;
+    byId('sessionPilotInterventionTitle').textContent = '';
+    workbench.close({ focus: false });
+    setResult('');
+  }
+
   function destroy() {
     state.destroyed = true;
     byId('sessionPilotInterventionForm').removeEventListener('submit', onSubmit);
@@ -256,10 +321,11 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     byId('sessionPilotEnabled').removeEventListener('change', toggle);
     byId('sessionPilotRefresh').removeEventListener('click', onRefresh);
     closeForm();
+    workbench.destroy();
     byId('sessionPilotQueue').replaceChildren();
     byId('sessionPilotMetrics').replaceChildren();
     setResult('');
   }
 
-  return { refresh, destroy };
+  return { refresh, invalidate, destroy };
 }
