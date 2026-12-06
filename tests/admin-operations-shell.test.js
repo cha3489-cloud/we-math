@@ -29,7 +29,12 @@ function shellDom() {
         <p id="adminViewDescription"></p>
         <main id="adminDashboard"></main>
         <section id="reviewSection"></section>
-        <section id="manageSection"></section>
+        <section id="manageSection">
+          <div id="manageToolsHeading"></div>
+          <section id="actionSection"><button id="dismissAction" data-admin-dismiss-view="dashboard"></button></section>
+          <section id="studentStatusSection"><button id="dismissStudents" data-admin-dismiss-view="dashboard"></button></section>
+          <details id="adminTools"></details><details id="userListPanel"></details><details id="workflowHistoryPanel"></details>
+        </section>
         <section id="questionsSection"></section>
       </div>
     </div>
@@ -135,6 +140,32 @@ describe('academy operations shell', () => {
     expect(document.getElementById('adminCrumbTitle').textContent).toBe('오늘 후속 확인');
     expect(document.getElementById('adminViewTitle').textContent).toBe('오늘 후속 확인');
     expect(document.getElementById('adminViewDescription').textContent).toContain('실제 과제 상태');
+    expect(document.getElementById('actionSection').hidden).toBe(false);
+    expect(document.getElementById('studentStatusSection').hidden).toBe(true);
+    expect(document.getElementById('manageToolsHeading').hidden).toBe(true);
+    expect(document.getElementById('adminTools').hidden).toBe(true);
+
+    activateAdminView(document, 'manage', 'students');
+    expect(document.getElementById('actionSection').hidden).toBe(true);
+    expect(document.getElementById('studentStatusSection').hidden).toBe(false);
+    expect(document.getElementById('manageToolsHeading').hidden).toBe(true);
+    expect(document.getElementById('adminTools').hidden).toBe(true);
+    expect(document.getElementById('adminViewTitle').textContent).toBe('학생별 학습상태');
+
+    activateAdminView(document, 'manage', 'users');
+    expect(document.getElementById('manageToolsHeading').hidden).toBe(false);
+    expect(document.getElementById('adminTools').hidden).toBe(false);
+    expect(document.getElementById('userListPanel').hidden).toBe(false);
+    expect(document.getElementById('workflowHistoryPanel').hidden).toBe(true);
+  });
+
+  it('lets operators close the follow-up or student-status panel back to the dashboard', () => {
+    const dom = shellDom();
+    const document = dom.window.document;
+    const changes = [];
+    bindAdminShell(document, (view, target) => changes.push([view, target]));
+    document.getElementById('dismissStudents').click();
+    expect(changes).toEqual([['dashboard', '']]);
   });
 
   it('falls back to the dashboard and closes the mobile menu after navigation', () => {
