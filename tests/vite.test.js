@@ -55,6 +55,11 @@ describe('Vite multi-page build', () => {
       const reportHtml = readFileSync(join(outDir, 'report', 'index.html'), 'utf8');
       expect(reportHtml).toMatch(/name=["']?referrer["']? content=["']?no-referrer/);
       expect(reportHtml).not.toMatch(/googletagmanager|gtag\(/);
+      const headers = readFileSync(join(outDir, '_headers'), 'utf8');
+      expect(headers).toContain('/report/*');
+      expect(headers).toContain('Cache-Control: no-store');
+      expect(headers).toContain('Referrer-Policy: no-referrer');
+      expect(headers).toContain('X-Robots-Tag: noindex, nofollow');
     } finally {
       if (previousUrl === undefined) delete process.env.VITE_SUPABASE_URL; else process.env.VITE_SUPABASE_URL = previousUrl;
       if (previousKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY; else process.env.VITE_SUPABASE_ANON_KEY = previousKey;
