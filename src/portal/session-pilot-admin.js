@@ -61,7 +61,7 @@ export function bindSessionPilotAdmin(document, { client, isCurrent = () => true
     return { setting, queue, metrics, reports };
   }
 
-  const workbench = bindDailyReportWorkbench(document, { client, isCurrent: active, getGeneration, onCommitted: () => refreshedAfterCommit() });
+  const workbench = bindDailyReportWorkbench(document, { client, isCurrent: active, getGeneration, now, onCommitted: () => refreshedAfterCommit() });
 
   const coordinator = createRefreshCoordinator((data) => {
     if (!active()) return;

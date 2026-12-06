@@ -158,6 +158,16 @@
           <p id=dailyReportPreviewBody class=daily-report-preview-body></p>
           <button id=dailyReportPreviewClose type=button class=secondary>미리보기 닫기</button>
         </div>
+        <div id=dailyReportShare class=daily-report-share role=group aria-labelledby=dailyReportShareTitle>
+          <p id=dailyReportShareTitle class=daily-report-editor-label>보호자 보호 링크</p>
+          <p class=meta>승인된 이 리포트 한 건(현재 승인 회차)만 열리는 만료형 링크입니다. 링크를 만들어도 발송되지 않습니다 (dry-run · 실제 발송 아님). 다시 만들면 이전 링크는 폐기됩니다.</p>
+          <button id=dailyReportShareCreate type=button class=secondary disabled>보호 링크 만들기</button>
+          <div id=dailyReportShareResult class=daily-report-share-result hidden>
+            <p id=dailyReportShareExpiry class=meta></p>
+            <button id=dailyReportShareCopy type=button>링크 복사</button>
+            <label id=dailyReportShareFallback class=daily-report-share-fallback hidden>자동 복사가 되지 않았습니다. 아래 칸을 길게 눌러 복사해 주세요.<input id=dailyReportShareInput type=text readonly autocomplete=off spellcheck=false></label>
+          </div>
+        </div>
       </div>
       <details id=sessionPilotMetricsPanel class=today-ops-setup><summary>시범 지표 (최근 14일 · 집계만)</summary><dl id=sessionPilotMetrics class=session-pilot-metrics></dl><p class=meta>학생 이름·번호 없이 집계 수치만 표시합니다.</p></details>
     </section>

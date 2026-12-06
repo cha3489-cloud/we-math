@@ -5,9 +5,18 @@
 // Remote text is rendered with textContent / textarea.value only. No provider or dispatch endpoint is
 // reachable from here: publication only queues the message for the existing dry-run dispatcher.
 import { REFRESH_FAILED_COPY, CONFLICT_COPY } from './operations-dashboard.js';
-import { DRY_RUN_COPY, isDailyReportBackendMissing, isDailyReportPayload, isDailyReportTransition, reportErrorCopy, reportStatusCopy, sourceSummaryRows } from './daily-report.js';
+import {
+  DRY_RUN_COPY, SHAREABLE_STATUSES, isCanonicalUuid, isDailyReportBackendMissing, isDailyReportHash, isDailyReportPayload, isDailyReportTransition,
+  isShareBackendMissing, isShareIssueResponse, reportErrorCopy, reportStatusCopy, shareExpiryText, shareLink, sourceSummaryRows,
+} from './daily-report.js';
 
-export function bindDailyReportWorkbench(document, { client, isCurrent = () => true, getGeneration = () => 0, onCommitted = async () => true }) {
+// Guardian share links: issued only for the exact (message, revision, body hash) currently loaded, never
+// for a draft, a dirty editor or a preview that disagreed with the loaded report. The raw token lives only
+// in this closure while the same report stays open; the link is copied, not printed on screen.
+export function bindDailyReportWorkbench(document, {
+  client, isCurrent = () => true, getGeneration = () => 0, onCommitted = async () => true, now = () => new Date(),
+  getOrigin = () => document.defaultView?.location?.origin, getClipboard = () => document.defaultView?.navigator?.clipboard,
+}) {
   const byId = (id) => document.getElementById(id);
   const el = (tag, text) => {
     const node = document.createElement(tag);
@@ -15,7 +24,7 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     return node;
   };
   // seq: selection token. Any open/close/destroy bumps it, invalidating every in-flight read or write.
-  const state = { seq: 0, generation: null, target: null, preview: null, editVersion: 0, busyOp: null, destroyed: false };
+  const state = { seq: 0, generation: null, target: null, preview: null, previewConflict: false, editVersion: 0, busyOp: null, destroyed: false, share: null };
   const active = () => !state.destroyed && isCurrent();
   const editor = () => byId('dailyReportEditor');
   const setResult = (text) => { byId('dailyReportResult').textContent = text; };
@@ -34,6 +43,12 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     return !!(r && p && p.messageId === r.messageId && p.revision === r.revision && p.bodyHash === r.bodyHash && !dirty());
   };
 
+  const shareable = () => {
+    const r = report();
+    return !!r && SHAREABLE_STATUSES.includes(r.status) && isCanonicalUuid(r.messageId) && Number.isInteger(r.revision) && r.revision >= 1
+      && isDailyReportHash(r.bodyHash) && !dirty() && !state.previewConflict;
+  };
+
   function updateButtons() {
     const r = report();
     const busy = !!state.busyOp;
@@ -43,7 +58,17 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     byId('dailyReportApprove').disabled = !draft || busy || !previewMatches();
     byId('dailyReportPublish').disabled = r?.status !== 'approved' || busy;
     byId('dailyReportRegenerate').disabled = !draft || busy;
+    byId('dailyReportShareCreate').disabled = busy || !shareable();
+    byId('dailyReportShareCopy').disabled = busy || !state.share;
     editor().readOnly = !draft || busy;
+  }
+
+  function clearShare() {
+    state.share = null;
+    byId('dailyReportShareResult').hidden = true;
+    byId('dailyReportShareExpiry').textContent = '';
+    byId('dailyReportShareFallback').hidden = true;
+    byId('dailyReportShareInput').value = '';
   }
 
   function clearPreview() {
@@ -58,6 +83,7 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
   function failClosedResponse() {
     if (state.target) state.target.report = null;
     clearPreview();
+    clearShare();
     editor().value = '';
     byId('dailyReportStatus').textContent = '';
     setResult('응답 상태를 확인하지 못했습니다. 리포트를 닫고 다시 열어 주세요.');
@@ -80,6 +106,9 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     editor().value = state.target.report.body;
     state.editVersion += 1;
     clearPreview();
+    clearShare();
+    // A fresh server snapshot supersedes any earlier preview disagreement.
+    state.previewConflict = false;
     byId('dailyReportSourceSummary').replaceChildren(...sourceSummaryRows(data.source).flatMap(([term, value]) => [el('dt', term), el('dd', value)]));
     byId('dailyReportSourceChanged').hidden = !(data.source_changed === true && data.status === 'draft');
     renderStatus();
@@ -95,6 +124,8 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     byId('dailyReportStatus').textContent = '';
     setResult('');
     clearPreview();
+    clearShare();
+    state.previewConflict = false;
   }
 
   function focusLost() {
@@ -219,6 +250,8 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     if (!isDailyReportPayload(data, state.target.checkinId) || data.message_id !== target.messageId) {
       setResult('미리보기 응답을 확인하지 못했습니다. 다시 시도해 주세요.');
       clearPreview();
+      clearShare();
+      state.previewConflict = true;
       updateButtons();
       return;
     }
@@ -229,6 +262,8 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
       // The lesson record moved on since this draft: never a valid approval basis. Only an explicit
       // regenerate (which returns a new revision) can lead to a new preview and approval.
       state.preview = null;
+      state.previewConflict = true;
+      clearShare();
       byId('dailyReportSourceChanged').hidden = target.status !== 'draft';
       setResult('초안 이후 수업 기록이 바뀌었습니다. 초안을 다시 만들어 확인해 주세요.');
     } else if (data.revision === target.revision && data.body_hash === target.bodyHash && data.status === target.status) {
@@ -236,6 +271,8 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
       setResult('');
     } else {
       state.preview = null;
+      state.previewConflict = true;
+      clearShare();
       setResult(CONFLICT_COPY);
     }
     updateButtons();
@@ -278,6 +315,73 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     if (still(token) && !refreshed) setResult(done + ' ' + REFRESH_FAILED_COPY);
   }
 
+  async function issueShare() {
+    const r = report();
+    if (state.busyOp || !active() || !shareable()) return;
+    const token = state.seq;
+    const target = { messageId: r.messageId, revision: r.revision, bodyHash: r.bodyHash };
+    clearShare();
+    let data;
+    const op = {};
+    state.busyOp = op;
+    updateButtons();
+    setResult('');
+    try {
+      data = await call('admin_issue_daily_report_share', { p_message_id: target.messageId, p_expected_revision: target.revision, p_expected_body_hash: target.bodyHash });
+    } catch (error) {
+      if (state.busyOp === op) state.busyOp = null;
+      if (!still(token)) return;
+      setResult(isShareBackendMissing(error) ? '보호 링크 DB 적용 전입니다. 리포트 승인·발행은 그대로 사용할 수 있습니다.' : '보호 링크를 만들지 못했습니다: ' + reportErrorCopy(error));
+      updateButtons();
+      return;
+    }
+    if (state.busyOp === op) state.busyOp = null;
+    // A late answer for another report, a closed workbench or another screen is dropped.
+    if (!still(token)) return;
+    const current = report();
+    const link = isShareIssueResponse(data, now()) ? shareLink(getOrigin(), data.token) : null;
+    if (!link || !current || current.messageId !== target.messageId || current.revision !== target.revision || current.bodyHash !== target.bodyHash) {
+      setResult('보호 링크 응답을 확인하지 못했습니다. 이전 링크는 폐기되었을 수 있으니 다시 만들어 주세요.');
+      updateButtons();
+      return;
+    }
+    state.share = { link, messageId: target.messageId };
+    byId('dailyReportShareExpiry').textContent = `만료: ${shareExpiryText(data.expires_at)} (KST) · 다시 만들면 이전 링크는 폐기됩니다.`;
+    byId('dailyReportShareResult').hidden = false;
+    setResult(`보호 링크를 만들었습니다. '링크 복사'로 복사해 전달해 주세요. 링크 생성은 발송이 아닙니다 (${DRY_RUN_COPY}).`);
+    updateButtons();
+    byId('dailyReportShareCopy').focus();
+  }
+
+  async function copyShare() {
+    const share = state.share;
+    if (!share || !active()) return;
+    const token = state.seq;
+    let copied = false;
+    try {
+      const clipboard = getClipboard();
+      if (clipboard && typeof clipboard.writeText === 'function') {
+        await clipboard.writeText(share.link);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!still(token) || state.share !== share) return;
+    if (copied) {
+      byId('dailyReportShareFallback').hidden = true;
+      byId('dailyReportShareInput').value = '';
+      setResult('링크를 복사했습니다. 보호자에게 직접 전달해 주세요 (자동 발송 없음).');
+      return;
+    }
+    const input = byId('dailyReportShareInput');
+    input.value = share.link;
+    byId('dailyReportShareFallback').hidden = false;
+    input.focus();
+    input.select();
+    setResult('자동 복사가 되지 않았습니다. 표시된 칸의 링크를 복사해 주세요.');
+  }
+
   function close({ focus = true } = {}) {
     const origin = state.target?.checkinId;
     state.seq += 1;
@@ -309,6 +413,7 @@ export function bindDailyReportWorkbench(document, { client, isCurrent = () => t
     ['dailyReportEditor', 'input', onInput], ['dailyReportSave', 'click', save], ['dailyReportPreviewOpen', 'click', openPreview],
     ['dailyReportPreviewClose', 'click', onPreviewClose], ['dailyReportApprove', 'click', approve], ['dailyReportPublish', 'click', publish],
     ['dailyReportRegenerate', 'click', regenerate], ['dailyReportClose', 'click', onClose],
+    ['dailyReportShareCreate', 'click', issueShare], ['dailyReportShareCopy', 'click', copyShare],
   ];
   for (const [id, type, fn] of listeners) byId(id).addEventListener(type, fn);
 

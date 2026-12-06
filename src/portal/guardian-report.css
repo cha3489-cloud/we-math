@@ -1,0 +1,23 @@
+@font-face { font-family: 'IBM Plex Sans KR'; font-style: normal; font-weight: 400; font-display: swap; src: url('/portal/fonts/ibm-plex-sans-kr-400.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans KR'; font-style: normal; font-weight: 700; font-display: swap; src: url('/portal/fonts/ibm-plex-sans-kr-700.woff2') format('woff2'); }
+[hidden] { display: none !important; }
+body.guardian-report-app { margin: 0; font-family: 'IBM Plex Sans KR', system-ui, sans-serif; background: #f3f6f4; color: #17211f; line-height: 1.6; }
+.guardian-report { box-sizing: border-box; width: 100%; max-width: 640px; margin: 0 auto; padding: 20px 16px 40px; word-break: keep-all; overflow-wrap: anywhere; }
+.guardian-report-header { display: flex; align-items: center; gap: 10px; color: #4d5a57; font-size: .9rem; font-weight: 700; }
+.guardian-report-header p { margin: 0; }
+.brand-mark { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; background: #173f3a; color: #fff; font-weight: 800; }
+.guardian-report-panel { box-sizing: border-box; margin-top: 16px; padding: 22px 20px; border-radius: 18px; background: #fff; box-shadow: 0 8px 24px rgba(23, 63, 58, .08); }
+.guardian-report-panel h1 { margin: 0 0 14px; font-size: 1.3rem; }
+.guardian-report-panel h1:focus { outline: none; }
+.guardian-report-status { font-weight: 700; }
+.guardian-report-status p { margin: 0 0 6px; }
+.guardian-report-meta { margin: 0; color: #5d6967; font-size: .88rem; font-weight: 400; }
+.guardian-report-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 16px; }
+.guardian-report-facts div { min-width: 0; padding: 10px 12px; border-radius: 12px; background: #eaf6f1; }
+.guardian-report-facts dt { color: #2f7659; font-size: .78rem; font-weight: 700; }
+.guardian-report-facts dd { margin: 0; font-weight: 700; }
+.guardian-report-body { margin: 0 0 16px; padding: 16px; border: 1px solid #ddd9cf; border-radius: 12px; background: #fffdf8; white-space: pre-wrap; font-size: 1rem; }
+#reportRetry { min-width: 44px; min-height: 48px; margin-top: 8px; padding: 0 18px; border: 0; border-radius: 12px; background: #173f3a; color: #fff; font: inherit; font-weight: 700; }
+#reportRetry:disabled { opacity: .5; }
+#reportRetry:focus-visible { outline: 3px solid #f2a541; outline-offset: 2px; }
+@media (max-width: 400px) { .guardian-report-facts { grid-template-columns: 1fr; } #reportRetry { width: 100%; } }

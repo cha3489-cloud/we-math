@@ -126,8 +126,51 @@ export function sourceSummaryRows(source) {
   return rows;
 }
 
+// ── guardian share link (20261208000000_student_guardian_records.sql) ─────────
+export const SHARE_FUNCTIONS = Object.freeze(['admin_issue_daily_report_share', 'admin_revoke_daily_report_shares']);
+export const SHAREABLE_STATUSES = Object.freeze(['approved', 'queued', 'sent', 'delivered', 'failed']);
+export const SHARE_MAX_DAYS = 14;
+// 32 random bytes as unpadded base64url (the last character carries 4 data bits).
+export const SHARE_TOKEN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+const SHARE_PATTERNS = SHARE_FUNCTIONS.map((fn) => new RegExp(`(?<![${IDENT}.])public\\.${escape(fn)}(?![${IDENT}])`));
+
+export function isShareBackendMissing(error) {
+  if (!error || typeof error.message !== 'string') return false;
+  if (error.code !== 'PGRST202' && error.code !== '42883') return false;
+  return SHARE_PATTERNS.some((pattern) => pattern.test(error.message));
+}
+
+// Exactly { token, expires_at } with a well-formed token and an expiry in (now, now + 14 days].
+export function isShareIssueResponse(data, now = new Date()) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  if (Object.keys(data).sort().join(',') !== 'expires_at,token') return false;
+  if (typeof data.token !== 'string' || !SHARE_TOKEN.test(data.token)) return false;
+  if (typeof data.expires_at !== 'string' || data.expires_at.length > 40) return false;
+  const expires = Date.parse(data.expires_at);
+  const nowMs = now.getTime();
+  // One hour of slack for clock skew between the browser and the database.
+  return Number.isFinite(expires) && expires > nowMs && expires <= nowMs + SHARE_MAX_DAYS * 86_400_000 + 3_600_000;
+}
+
+// The browser decides the host: the database never stores or trusts a domain.
+export function shareLink(origin, token) {
+  if (typeof origin !== 'string' || !/^https?:\/\/[^/?#\s]+$/.test(origin) || !SHARE_TOKEN.test(token)) return null;
+  // Keep capability tokens out of HTTP requests, CDN logs and Referrer headers.
+  return `${origin}/report/#access=${encodeURIComponent(token)}`;
+}
+
+export function shareExpiryText(expiresAt) {
+  const ms = Date.parse(expiresAt);
+  if (!Number.isFinite(ms)) return '';
+  const kst = new Date(ms + 9 * 60 * 60 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${kst.getUTCFullYear()}년 ${kst.getUTCMonth() + 1}월 ${kst.getUTCDate()}일 ${pad(kst.getUTCHours())}:${pad(kst.getUTCMinutes())}`;
+}
+
 export function reportErrorCopy(error) {
   const message = typeof error?.message === 'string' ? error.message : '';
+  if (/approved daily report required/.test(message)) return '승인된 리포트만 보호 링크를 만들 수 있습니다.';
+  if (/invalid share expiry/.test(message)) return '링크 만료일은 최대 14일까지 정할 수 있습니다.';
   if (error?.code === '40001' || /state changed|revision changed|source changed/.test(message)) {
     return /source changed/.test(message) ? '초안 이후 수업 기록이 바뀌었습니다. 초안을 다시 만들어 확인해 주세요.' : CONFLICT_COPY;
   }

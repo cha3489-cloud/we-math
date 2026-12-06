@@ -394,7 +394,7 @@ describe('daily report workbench', () => {
     expect(ctx.$('dailyReportEditor').value).toBe('[시퀀스 수학] c-가 리포트');
     const wb = ctx.$('dailyReportWorkbench');
     expect(wb.querySelectorAll('textarea')).toHaveLength(1);
-    expect(wb.querySelectorAll('input, select')).toHaveLength(0);
+    expect(wb.querySelectorAll('input:not(#dailyReportShareInput), select')).toHaveLength(0);
     const summary = ctx.$('dailyReportSourceSummary').textContent;
     expect(summary).toContain('p.31까지');
     expect(summary).toContain('8, 9');
