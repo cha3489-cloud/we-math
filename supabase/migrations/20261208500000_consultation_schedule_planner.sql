@@ -40,18 +40,15 @@ create table public.schedule_assignment_audit (
   actor_id uuid not null references public.profiles(id) on delete restrict,
   occurred_at timestamptz not null default now()
 );
-create table public.schedule_capacity_lock (singleton boolean primary key default true check(singleton));
-insert into public.schedule_capacity_lock values (true);
-
 alter table public.schedule_assignments enable row level security;
 alter table public.schedule_assignment_slots enable row level security;
 alter table public.schedule_assignment_requests enable row level security;
 alter table public.schedule_assignment_audit enable row level security;
-alter table public.schedule_capacity_lock enable row level security;
+
 create policy "admins read schedule assignments" on public.schedule_assignments for select to authenticated using (public.is_admin());
 create policy "admins read schedule slots" on public.schedule_assignment_slots for select to authenticated using (public.is_admin());
 create policy "admins read schedule audit" on public.schedule_assignment_audit for select to authenticated using (public.is_admin());
-revoke all on table public.schedule_assignments, public.schedule_assignment_slots, public.schedule_assignment_requests, public.schedule_assignment_audit, public.schedule_capacity_lock from public, anon, authenticated, service_role;
+revoke all on table public.schedule_assignments, public.schedule_assignment_slots, public.schedule_assignment_requests, public.schedule_assignment_audit from public, anon, authenticated, service_role;
 grant select on table public.schedule_assignments, public.schedule_assignment_slots, public.schedule_assignment_audit to authenticated;
 revoke all on sequence public.schedule_assignment_audit_id_seq from public, anon, authenticated, service_role;
 
@@ -147,38 +144,45 @@ returns boolean language sql stable security definer set search_path='' as $$
   )
 $$;
 
--- Every write that can change canonical enrollment occupancy takes the same singleton lock.
--- BEFORE STATEMENT serializes the write; AFTER STATEMENT sees the completed row changes and
--- rejects the whole statement if it would take the academy above six concurrent students.
-create function public.guard_schedule_capacity_write()
+-- Every occupancy writer takes one transaction advisory lock before changing rows. A busy
+-- lock fails with a retryable serialization error instead of waiting behind rows that the
+-- caller may already hold. The deferred check sees the transaction's final state, which is
+-- essential when an inquiry assignment is replaced by its enrollment in one conversion.
+create function public.lock_schedule_capacity_write()
 returns trigger language plpgsql security definer set search_path='' as $$
 begin
-  if tg_when='BEFORE' then
-    perform 1 from public.schedule_capacity_lock where singleton for update;
-  elsif private.schedule_capacity_exceeded() then
+  if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('we-math:schedule-capacity',0)) then
+    raise exception 'schedule capacity busy; retry' using errcode='40001';
+  end if;
+  return null;
+end $$;
+create function public.check_schedule_capacity_write()
+returns trigger language plpgsql security definer set search_path='' as $$
+begin
+  if private.schedule_capacity_exceeded() then
     raise exception 'schedule capacity exceeded';
   end if;
   return null;
 end $$;
 
 create trigger lock_schedule_capacity_for_enrollments before insert or update or delete on public.enrollments
-for each statement execute function public.guard_schedule_capacity_write();
-create trigger check_schedule_capacity_for_enrollments after insert or update or delete on public.enrollments
-for each statement execute function public.guard_schedule_capacity_write();
+for each statement execute function public.lock_schedule_capacity_write();
+create constraint trigger check_schedule_capacity_for_enrollments after insert or update or delete on public.enrollments
+deferrable initially deferred for each row execute function public.check_schedule_capacity_write();
 create trigger lock_schedule_capacity_for_class_schedules before insert or update or delete on public.class_schedules
-for each statement execute function public.guard_schedule_capacity_write();
-create trigger check_schedule_capacity_for_class_schedules after insert or update or delete on public.class_schedules
-for each statement execute function public.guard_schedule_capacity_write();
+for each statement execute function public.lock_schedule_capacity_write();
+create constraint trigger check_schedule_capacity_for_class_schedules after insert or update or delete on public.class_schedules
+deferrable initially deferred for each row execute function public.check_schedule_capacity_write();
 create trigger lock_schedule_capacity_for_class_groups before insert or update or delete on public.class_groups
-for each statement execute function public.guard_schedule_capacity_write();
-create trigger check_schedule_capacity_for_class_groups after insert or update or delete on public.class_groups
-for each statement execute function public.guard_schedule_capacity_write();
+for each statement execute function public.lock_schedule_capacity_write();
+create constraint trigger check_schedule_capacity_for_class_groups after insert or update or delete on public.class_groups
+deferrable initially deferred for each row execute function public.check_schedule_capacity_write();
 create trigger lock_schedule_capacity_for_courses before insert or update or delete on public.courses
-for each statement execute function public.guard_schedule_capacity_write();
-create trigger check_schedule_capacity_for_courses after insert or update or delete on public.courses
-for each statement execute function public.guard_schedule_capacity_write();
+for each statement execute function public.lock_schedule_capacity_write();
+create constraint trigger check_schedule_capacity_for_courses after insert or update or delete on public.courses
+deferrable initially deferred for each row execute function public.check_schedule_capacity_write();
 
-revoke all on function private.schedule_capacity_exceeded(), public.guard_schedule_capacity_write()
+revoke all on function private.schedule_capacity_exceeded(), public.lock_schedule_capacity_write(), public.check_schedule_capacity_write()
 from public, anon, authenticated, service_role;
 
 create function public.admin_schedule_planner()
@@ -207,9 +211,10 @@ begin
      or p_mode not in ('basic','intensive') or p_status not in ('consulting','trial','confirmed','paused','ended')
      or jsonb_typeof(p_slots)<>'array' then raise exception 'invalid schedule assignment'; end if;
   v_hash:=encode(sha256(convert_to(jsonb_build_object('inquiry',p_inquiry_id,'expected',p_expected_revision,'course',btrim(p_course_title),'unit',btrim(p_unit_title),'mode',p_mode,'status',p_status,'reviewed',p_mix_reviewed,'slots',p_slots)::text,'UTF8')),'hex');
-  -- Lock before reading the request ledger so concurrent identical retries observe the first
-  -- committed response instead of both passing the initial not-found check.
-  perform 1 from public.schedule_capacity_lock where singleton for update;
+  -- Fail closed instead of waiting behind an occupancy writer that may hold overlapping rows.
+  if not pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('we-math:schedule-capacity',0)) then
+    raise exception 'schedule capacity busy; retry' using errcode='40001';
+  end if;
   select payload_hash,response into v_existing from public.schedule_assignment_requests where request_id=p_request_id;
   if found then
     if v_existing.payload_hash<>v_hash then raise exception 'schedule request conflict' using errcode='23505'; end if;

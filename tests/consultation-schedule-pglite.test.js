@@ -112,7 +112,32 @@ describe('consultation schedule planner rules and atomic capacity', () => {
     expect((await one(`select count(*)::int n from public.enrollments where student_id=$1`, [student])).n).toBe(0);
 
     const source = (await one(`select pg_get_functiondef('public.admin_save_schedule_assignment(uuid,uuid,integer,text,text,text,text,boolean,jsonb)'::regprocedure) def`)).def;
-    expect(source.indexOf('schedule_capacity_lock')).toBeLessThan(source.indexOf('schedule_assignment_requests'));
+    expect(source).toContain('pg_try_advisory_xact_lock');
+    expect(source.indexOf('pg_try_advisory_xact_lock')).toBeLessThan(source.indexOf('schedule_assignment_requests'));
+    const guards = await db.query(`select pg_get_triggerdef(oid) def from pg_trigger where tgname like 'check_schedule_capacity_for_%' order by tgname`);
+    expect(guards.rows).toHaveLength(4);
+    for (const row of guards.rows) expect(row.def).toContain('DEFERRABLE INITIALLY DEFERRED');
+  }, 60_000);
+
+  it('keeps occupancy at six when a scheduled inquiry is converted to enrollment', async () => {
+    await boot();
+    const ids = [];
+    for (let n = 1; n <= 6; n += 1) ids.push(await inquiry(n));
+    for (let n = 0; n < 6; n += 1) await save({ request: 800 + n, id: ids[n], status: 'confirmed' });
+
+    const course = (await one(`insert into public.courses(name) values('전환 과정') returning id`)).id;
+    const group = (await one(`insert into public.class_groups(course_id,name) values($1,'전환반') returning id`, [course])).id;
+    const schedule = (await one(`select public.admin_create_class_schedule($1,1,'15:00',120,8,10,15,'2026-01-01',null) id`, [group])).id;
+    await db.query(`update public.admission_inquiries set first_choice_schedule_id=$2 where id=$1`, [ids[0], schedule]);
+    const revision = (await one(`select revision from public.admission_inquiries where id=$1`, [ids[0]])).revision;
+
+    const converted = (await one(
+      `select public.admin_convert_admission($1,$2,1,null,'2026-12-07') v`,
+      [ids[0], revision],
+    )).v;
+    expect(converted.result).toBe('converted');
+    const row = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    expect(row).toMatchObject({ confirmed: 6, remaining: 0 });
   }, 60_000);
 
   it('counts active enrollments on recurring class schedules and does not double-count converted inquiries', async () => {
