@@ -112,6 +112,26 @@ begin
         'student_label', public.kiosk_mask_name(v_student.name), 'at', greatest(p_now, v_record.checked_in_at));
     end if;
 
+    -- Treat the first two minutes after a successful checkout as the same physical tap/retry.
+    -- Without this terminal-response window, a second class inside the 90-minute early-arrival
+    -- window can consume the retry and check the student in far too early. The window is short so
+    -- a genuinely separate same-day class remains available immediately afterwards.
+    select r.* into v_record
+      from public.attendance_records r
+      join public.class_sessions s on s.id = r.class_session_id
+      where r.student_id = v_student.id
+        and r.status in ('present', 'late')
+        and r.checked_out_at is not null
+        and r.checked_out_at between p_now - interval '2 minutes' and p_now
+        and s.status = 'scheduled'
+      order by r.checked_out_at desc, s.starts_at desc, r.id
+      limit 1;
+    if v_record.id is not null then
+      perform private.end_trusted();
+      return jsonb_build_object('result', 'already_checked_out',
+        'student_label', public.kiosk_mask_name(v_student.name), 'at', v_record.checked_out_at);
+    end if;
+
     -- No active attendance: choose only an untouched scheduled record. Checked-out records from an
     -- earlier same-day class cannot be selected again. Multiple current candidates are ambiguous
     -- (for example, late for one class versus early for the next), so staff must decide.

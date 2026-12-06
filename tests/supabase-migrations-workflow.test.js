@@ -6,6 +6,18 @@ const packageLock = JSON.parse(fs.readFileSync(new URL('../package-lock.json', i
 const workflow = fs.readFileSync(new URL('../.github/workflows/supabase-migrations.yml', import.meta.url), 'utf8');
 
 describe('Supabase migration workflow CLI', () => {
+  it('checks out and verifies the reviewed release SHA before tests or database access', () => {
+    expect(workflow).toMatch(/release_sha:[\s\S]*required: true/);
+    expect(workflow).toContain('ref: ${{ inputs.release_sha }}');
+    const verify = workflow.indexOf('- name: Verify reviewed release SHA');
+    const tests = workflow.indexOf('- name: Run test suite before touching the database');
+    const link = workflow.indexOf('- name: Link project through the IPv4 pooler');
+    expect(verify).toBeGreaterThan(-1);
+    expect(tests).toBeGreaterThan(verify);
+    expect(link).toBeGreaterThan(tests);
+    expect(workflow).toContain('test "$actual" = "$EXPECTED_RELEASE_SHA"');
+  });
+
   it('uses an exact local Supabase CLI v2 pin for both migration commands', () => {
     expect(packageJson.devDependencies?.supabase).toBe('2.122.1');
     expect(packageLock.packages?.['node_modules/supabase']?.version).toBe('2.122.1');

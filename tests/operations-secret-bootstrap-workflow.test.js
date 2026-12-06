@@ -13,6 +13,13 @@ const bootstrap = steps[bootstrapIndex] ?? '';
 const indexOfStep = (needle) => steps.findIndex((s) => s.includes(needle));
 
 describe('attendance HMAC secret bootstrap in the deploy workflow', () => {
+  it('requires and verifies an exact reviewed SHA for manual production deploys', () => {
+    expect(workflow).toMatch(/workflow_dispatch:[\s\S]*release_sha:[\s\S]*required: true/);
+    expect(workflow.match(/ref: \$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.release_sha \|\| github\.sha \}\}/g) || []).toHaveLength(2);
+    expect(workflow.match(/name: Verify release SHA/g) || []).toHaveLength(2);
+    expect(workflow.match(/test "\$actual" = "\$EXPECTED_RELEASE_SHA"/g) || []).toHaveLength(2);
+  });
+
   it('has a bootstrap step that runs before either function deploys', () => {
     expect(bootstrapIndex).toBeGreaterThan(-1);
     expect(bootstrapIndex).toBeLessThan(indexOfStep('functions deploy attendance-code'));

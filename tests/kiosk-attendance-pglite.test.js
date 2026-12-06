@@ -57,6 +57,9 @@ describe('kiosk attendance core migration', () => {
     const second = (await db.query(`select public.admin_create_class_session($1, '2099-11-16T08:10:00Z', '2099-11-16T09:30:00Z', 8) as id`, [s.group])).rows[0].id;
     await kiosk(s.token, 'auto', s.code, START);
     expect((await kiosk(s.token, 'auto', s.code, '2099-11-16T08:00:00Z')).result).toBe('checked_out');
+    const immediateRetry = await kiosk(s.token, 'auto', s.code, '2099-11-16T08:00:01Z');
+    expect(immediateRetry).toMatchObject({ result: 'already_checked_out', at: '2099-11-16T08:00:00+00:00' });
+    expect((await db.query(`select checked_in_at from public.attendance_records where class_session_id=$1`, [second])).rows[0].checked_in_at).toBeNull();
     expect((await kiosk(s.token, 'auto', s.code, '2099-11-16T08:10:00Z')).result).toBe('checked_in');
     const rows = (await db.query(`select class_session_id, checked_in_at, checked_out_at from public.attendance_records where student_id=$1 order by scheduled_at`, [s.student])).rows;
     expect(rows).toHaveLength(2);
