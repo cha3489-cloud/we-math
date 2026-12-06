@@ -28,11 +28,12 @@
 
 - `public.admin_schedule_planner()`와 `public.admin_save_schedule_assignment(...)`가 존재한다.
 - 두 공개 함수는 `SECURITY DEFINER`, 빈 `search_path`, `authenticated`만 실행 가능하다.
-- `anon`, `authenticated`, `service_role`이 assignment/request/lock/audit 테이블을 직접 쓰지 못한다.
+- `anon`, `authenticated`, `service_role`이 assignment/request/audit 테이블을 직접 쓰지 못한다. 정원 직렬화는 내부 transaction advisory lock으로만 수행한다.
 - 관리자 로그인 후 `학습시간 배정` 화면이 열리고 주간표가 표시된다.
 - 상담 문의 선택 → 과정·단원 → 기본/집중 시간 입력 → 과정 구성 확인 → 저장이 된다.
 - 기본은 평일 3일×120분, 집중은 평일 2일×120분+토요일 180분만 허용된다.
 - 7번째 중첩 배정과 7번째 중첩 수강 등록은 모두 서버에서 `schedule capacity exceeded`로 거부된다.
+- 다른 정원 변경이 진행 중이면 기다리며 교착하지 않고 SQLSTATE `40001`로 실패해 안전하게 재시도된다.
 - 저장 후 revision이 증가하고 audit 1건이 생성되며 audit JSON에는 학생명·전화번호·과정명·단원명이 없다.
 - 저장 중 다른 관리자 화면으로 이동했다 돌아와도 저장 버튼이 다시 활성화된다.
 - 320px·375px에서 문서 전체 가로 overflow가 없고 주간표만 내부 스크롤된다.

@@ -115,7 +115,7 @@ describe('consultation schedule planner rules and atomic capacity', () => {
     expect(source).toContain('pg_try_advisory_xact_lock');
     expect(source.indexOf('pg_try_advisory_xact_lock')).toBeLessThan(source.indexOf('schedule_assignment_requests'));
     const guards = await db.query(`select pg_get_triggerdef(oid) def from pg_trigger where tgname like 'check_schedule_capacity_for_%' order by tgname`);
-    expect(guards.rows).toHaveLength(4);
+    expect(guards.rows).toHaveLength(5);
     for (const row of guards.rows) expect(row.def).toContain('DEFERRABLE INITIALLY DEFERRED');
   }, 60_000);
 

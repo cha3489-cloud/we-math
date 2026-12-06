@@ -169,6 +169,10 @@ create trigger lock_schedule_capacity_for_enrollments before insert or update or
 for each statement execute function public.lock_schedule_capacity_write();
 create constraint trigger check_schedule_capacity_for_enrollments after insert or update or delete on public.enrollments
 deferrable initially deferred for each row execute function public.check_schedule_capacity_write();
+create trigger lock_schedule_capacity_for_admission_inquiries before insert or update or delete on public.admission_inquiries
+for each statement execute function public.lock_schedule_capacity_write();
+create constraint trigger check_schedule_capacity_for_admission_inquiries after insert or update or delete on public.admission_inquiries
+deferrable initially deferred for each row execute function public.check_schedule_capacity_write();
 create trigger lock_schedule_capacity_for_class_schedules before insert or update or delete on public.class_schedules
 for each statement execute function public.lock_schedule_capacity_write();
 create constraint trigger check_schedule_capacity_for_class_schedules after insert or update or delete on public.class_schedules
