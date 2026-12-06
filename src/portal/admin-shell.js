@@ -61,6 +61,19 @@ export function activateAdminView(document, requestedView, requestedTarget = '')
   for (const [key, element] of Object.entries(surfaces)) {
     if (element) element.hidden = key !== view;
   }
+  const actionSection = document.getElementById('actionSection');
+  const studentStatusSection = document.getElementById('studentStatusSection');
+  const manageToolsHeading = document.getElementById('manageToolsHeading');
+  const adminTools = document.getElementById('adminTools');
+  const userListPanel = document.getElementById('userListPanel');
+  const workflowHistoryPanel = document.getElementById('workflowHistoryPanel');
+  if (actionSection) actionSection.hidden = view !== 'manage' || target !== 'action';
+  if (studentStatusSection) studentStatusSection.hidden = view !== 'manage' || target !== 'students';
+  const toolsTarget = view === 'manage' && (target === 'users' || target === 'workflows');
+  if (manageToolsHeading) manageToolsHeading.hidden = !toolsTarget;
+  if (adminTools) adminTools.hidden = !toolsTarget;
+  if (userListPanel) userListPanel.hidden = view !== 'manage' || target !== 'users';
+  if (workflowHistoryPanel) workflowHistoryPanel.hidden = view !== 'manage' || target !== 'workflows';
 
   for (const button of document.querySelectorAll('[data-admin-view]')) {
     const buttonTarget = button.dataset.adminTarget || '';
@@ -159,6 +172,12 @@ export function bindAdminShell(document, onNavigate) {
       const view = safeView(button.dataset.adminView);
       closeAdminMenu(document);
       onNavigate(view, button.dataset.adminTarget || '');
+    });
+  }
+  for (const button of document.querySelectorAll('[data-admin-dismiss-view]')) {
+    button.addEventListener('click', () => {
+      closeAdminMenu(document, { restoreFocus: false });
+      onNavigate(safeView(button.dataset.adminDismissView || 'dashboard'), '');
     });
   }
 }
