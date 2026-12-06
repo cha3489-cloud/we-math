@@ -76,6 +76,8 @@ describe('attendance code HMAC domain', () => {
   });
 
   it('parses kiosk and issue bodies strictly', () => {
+    expect(parseAttendanceRequest({ op: 'kiosk', device_token: TOKEN, action: 'auto', code: '482913' }))
+      .toEqual({ op: 'kiosk', deviceToken: TOKEN, action: 'auto', code: '482913' });
     expect(parseAttendanceRequest({ op: 'kiosk', device_token: TOKEN, action: 'check_in', code: '482913' }))
       .toEqual({ op: 'kiosk', deviceToken: TOKEN, action: 'check_in', code: '482913' });
     expect(parseAttendanceRequest({ op: 'issue', student_id: STUDENT })).toEqual({ op: 'issue', studentId: STUDENT });
@@ -101,6 +103,16 @@ describe('attendance code HMAC domain', () => {
 });
 
 describe('attendance-code edge handler: kiosk operation', () => {
+  it('forwards the number-only kiosk auto action to the service RPC', async () => {
+    const { handler, service } = harness({
+      serviceRpc: async () => ({ data: { result: 'checked_out', student_label: '가○○', at: '2099-11-16T08:00:00+00:00' }, error: null }),
+    });
+    const response = await handler(request({ op: 'kiosk', device_token: TOKEN, action: 'auto', code: '482913' }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ result: 'checked_out', student_label: '가○○' });
+    expect(service.mock.calls[0][1].p_action).toBe('auto');
+  });
+
   it('sends only the verifier (never the raw code) to the service-only RPC and returns a masked whitelist', async () => {
     const { handler, service, logs } = harness({
       serviceRpc: async () => ({ data: { result: 'checked_in', status: 'late', student_label: '가○○', at: '2099-11-16T07:15:00+00:00', student_id: 'leak', phone: '010' }, error: null }),

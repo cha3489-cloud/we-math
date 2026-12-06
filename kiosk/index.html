@@ -11,20 +11,12 @@
   </form>
 </section>
 
-<section id=kioskChoice class=kiosk-panel aria-labelledby=kioskChoiceTitle>
-  <h2 id=kioskChoiceTitle>먼저 업무를 선택해 주세요</h2>
-  <div class=kiosk-choice-grid>
-    <button id=kioskCheckIn type=button class="kiosk-choice kiosk-choice-in" data-action=check_in>등원하기</button>
-    <button id=kioskCheckOut type=button class="kiosk-choice kiosk-choice-out" data-action=check_out>하원하기</button>
-  </div>
-</section>
-
 <section id=kioskKeypadPanel class=kiosk-panel hidden aria-labelledby=kioskModeTitle>
-  <h2 id=kioskModeTitle>6자리 번호를 눌러주세요</h2>
+  <h2 id=kioskModeTitle>6자리 출결번호를 눌러주세요</h2>
   <output id=kioskCodeDisplay class=kiosk-code tabindex=-1 aria-live=polite aria-label="입력한 자리 수">○○○○○○</output>
   <div id=kioskKeypad class=kiosk-keypad role=group aria-label="출석번호 숫자 키패드"></div>
   <div class=kiosk-actions>
-    <button id=kioskBack type=button class=kiosk-secondary>처음으로</button>
+    <button id=kioskBack type=button class=kiosk-secondary>다시 입력</button>
     <button id=kioskSubmit type=button class=kiosk-primary disabled>확인</button>
   </div>
 </section>

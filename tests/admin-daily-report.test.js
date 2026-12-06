@@ -398,6 +398,8 @@ describe('daily report workbench', () => {
     const summary = ctx.$('dailyReportSourceSummary').textContent;
     expect(summary).toContain('p.31까지');
     expect(summary).toContain('8, 9');
+    expect(summary).not.toContain('재풀이(선생님)');
+    expect(summary).not.toContain('재풀이(학생)');
     expect(summary).not.toContain('SECRET-BLOCKED');
     expect(ctx.$('dailyReportSourceSummary').querySelectorAll('input, textarea')).toHaveLength(0);
     expect(ctx.d.activeElement).toBe(ctx.$('dailyReportTitle'));

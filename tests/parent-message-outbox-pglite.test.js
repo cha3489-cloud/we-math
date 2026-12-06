@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createOpsDb, seedClass, issueTestCode, testVerifier } from './helpers/ops-db.js';
 
-const MIGRATIONS = ['20261115000000_kiosk_attendance_core.sql', '20261115010000_parent_message_outbox.sql'];
+const MIGRATIONS = ['20261115000000_kiosk_attendance_core.sql', '20261115010000_parent_message_outbox.sql', '20261209000000_attendance_auto_kiosk.sql'];
 let db;
 afterEach(async () => { if (db) await db.close(); db = null; });
 const START = '2099-11-16T07:00:00Z';
@@ -33,6 +33,19 @@ describe('parent message outbox', () => {
     expect(rows[0].rendered_body).toContain('가나다 학생이 예정 수업 16:00보다 늦은 16:05에 출석했습니다.');
     const primary = (await db.query(`select id from public.guardians where student_id=$1 and is_primary`, [s.student])).rows[0].id;
     expect(rows[0].guardian_id).toBe(primary);
+  }, 30_000);
+
+  it('queues exactly one arrival and one checkout message across automatic retries', async () => {
+    const s = await setup();
+    expect((await kiosk(s, 'auto', START)).result).toBe('checked_in');
+    expect((await kiosk(s, 'auto', '2099-11-16T07:59:59Z')).result).toBe('already_checked_in');
+    expect((await kiosk(s, 'auto', '2099-11-16T08:00:00Z')).result).toBe('checked_out');
+    expect((await kiosk(s, 'auto', '2099-11-16T08:00:01Z')).result).toBe('already_checked_out');
+    const rows = await messages();
+    expect(rows.map((r) => [r.message_type, r.idempotency_key]).sort()).toEqual([
+      ['checkout', `attendance:${s.record}:checkout`],
+      ['present', `attendance:${s.record}:present`],
+    ]);
   }, 30_000);
 
   it('withdraws a pending missing message when the student arrives and keeps arrival notification', async () => {

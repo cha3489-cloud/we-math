@@ -42,7 +42,7 @@ const CONTACT = { contacted: '보호자 연락 완료', unreachable: '보호자 
 const HOMEWORK = { complete: '숙제 완료', partial: '숙제 일부', not_done: '숙제 못 함' };
 const FOCUS = { previous_errors: '지난 오답부터', stuck_problem: '막힌 문제부터', concept: '개념부터', new_progress: '새 진도부터' };
 const GOAL = { complete: '목표 달성', partial: '목표 일부 달성', incomplete: '목표 미달성' };
-const REDO = { success: '재풀이 성공', needs_help: '재풀이 도움 필요', none: '재풀이 없음', not_checked: '재풀이 확인 안 함' };
+
 const BLOCKED = { none: '막힘 없음', condition: '조건 이해에서 막힘', concept: '개념에서 막힘' };
 const PLAN = { draft: '초안', published: '학생 공개', superseded: '이전 판' };
 const SUBMISSION = { submitted: '제출됨·검토 대기', needs_revision: '재풀이 필요', completed: '완료' };
@@ -105,8 +105,8 @@ export function describeHistoryItem(section, item = {}) {
         title: `${calendarDateText(item.lesson_date)} 수업 · ${label(HOMEWORK, item.homework_status)}`,
         meta: compact([
           label(FOCUS, item.first_focus),
-          out ? `${label(GOAL, out.goal_status)} · ${label(REDO, out.redo_result)}` : '하원 체크 없음',
-          iv ? `선생님 개입: ${compact([label(BLOCKED, iv.blocked_type), label(REDO, iv.redo_result)]).join(' · ')}` : null,
+          out ? label(GOAL, out.goal_status) : '하원 체크 없음',
+          iv ? `선생님 개입: ${label(BLOCKED, iv.blocked_type)}` : null,
           item.intervention_count > 1 ? `개입 기록 ${item.intervention_count}건(최신 표시)` : null,
         ]),
         badges: [],

@@ -162,4 +162,6 @@ export const OPS_MIGRATIONS = [
   '20261207000000_daily_report.sql',
   '20261208000000_student_guardian_records.sql',
   '20261208500000_consultation_schedule_planner.sql',
+  '20261209000000_attendance_auto_kiosk.sql',
+  '20261209010000_pause_redo_reporting.sql',
 ];

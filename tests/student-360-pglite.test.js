@@ -203,7 +203,7 @@ describe('student 360 permissions', () => {
   }, 60_000);
 
   it('validates the bigint cursor with nested IFs so no cast can run before the regex check', async () => {
-    const src = (await one(`select prosrc from pg_proc where proname = 'admin_student_360_history'`)).prosrc;
+    const src = (await one(`select p.prosrc from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and p.proname='student_360_history_raw'`)).prosrc;
     const block = src.slice(src.indexOf("if p_section = 'admission_events' then"), src.indexOf('v_before_big := p_before_id::bigint;'));
     // The regex check is its own IF; nothing in the same condition casts the value.
     const regexIf = block.match(/if p_before_id !~ '\^\[1-9\]\[0-9\]\{0,18\}\$' then\s*raise exception 'invalid cursor' using errcode = '22023';\s*end if;/);
@@ -264,8 +264,8 @@ describe('student 360 identity bridging and isolation', () => {
     expect(sessions.items[0]).toEqual({
       id: idsA.sessions[0], lesson_date: expect.any(String), submitted_at: expect.any(String),
       homework_status: 'partial', first_focus: 'concept', caution: 'redo', plan_response: null,
-      checkout: { goal_status: 'partial', redo_result: 'needs_help', submitted_at: expect.any(String) },
-      intervention: { blocked_type: 'concept', redo_result: 'needs_help', recorded_at: expect.any(String) },
+      checkout: { goal_status: 'partial', submitted_at: expect.any(String) },
+      intervention: { blocked_type: 'concept', recorded_at: expect.any(String) },
       intervention_count: 1,
     });
   }, 60_000);
@@ -613,7 +613,7 @@ describe('student 360 supporting indexes', () => {
   it('serves the admission state-event page in (occurred_at, id) order from the partial index without a Sort', async () => {
     // Same shape as the admission_events branch of admin_student_360_history: eligible inquiry ids
     // are resolved first, then one ordered scan of the partial index with a keyset bound.
-    const src = (await one(`select prosrc from pg_proc where proname = 'admin_student_360_history'`)).prosrc;
+    const src = (await one(`select p.prosrc from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='private' and p.proname='student_360_history_raw'`)).prosrc;
     expect(src).toContain("where au.entity = 'admission_inquiries' and au.entity_id = any(v_inquiries)");
     expect(src).toContain('and (au.occurred_at, au.id) < (v_cursor_at, v_cursor_id)');
     expect(src).toContain('order by au.occurred_at desc, au.id desc');

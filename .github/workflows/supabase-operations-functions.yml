@@ -15,6 +15,11 @@ on:
       - 'supabase/config.toml'
       - '.github/workflows/supabase-operations-functions.yml'
   workflow_dispatch:
+    inputs:
+      release_sha:
+        description: "독립 검토를 통과한 전체 commit SHA"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -26,8 +31,20 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      EXPECTED_RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.release_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_sha || github.sha }}
+      - name: Verify release SHA
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED_RELEASE_SHA" || {
+            echo "Release SHA mismatch; refusing to verify a different commit" >&2
+            exit 1
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -46,19 +63,33 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      EXPECTED_RELEASE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.release_sha || github.sha }}
       SUPABASE_PROJECT_REF: tcpitbsrfouwmfkkdqhg
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_sha || github.sha }}
+      - name: Verify release SHA
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED_RELEASE_SHA" || {
+            echo "Release SHA mismatch; refusing to deploy a different commit" >&2
+            exit 1
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - name: Check deployment credential
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           test -n "${SUPABASE_ACCESS_TOKEN:-}" || { echo 'Missing SUPABASE_ACCESS_TOKEN' >&2; exit 1; }
       - name: Bootstrap attendance HMAC function secret (first run only)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           set +x
           set -euo pipefail
@@ -89,10 +120,14 @@ jobs:
             echo 'ATTENDANCE_CODE_HMAC_SECRET already present; left unchanged'
           fi
       - name: Deploy attendance-code
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           npx supabase functions deploy attendance-code \
             --project-ref "$SUPABASE_PROJECT_REF"
       - name: Deploy parent-message-dispatch
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           npx supabase functions deploy parent-message-dispatch \
             --project-ref "$SUPABASE_PROJECT_REF"

@@ -2,7 +2,7 @@
 // The server (20261207000000_daily_report.sql) is the authority for assembly, revisions and state;
 // these helpers only label server state and detect a not-yet-applied migration.
 import { CONFLICT_COPY } from './operations-dashboard.js';
-import { focusLabel, goalLabel, homeworkLabel, planResponseLabel, studentRedoLabel, ADMIN_REDO_OPTIONS } from './session-pilot.js';
+import { focusLabel, goalLabel, homeworkLabel, planResponseLabel } from './session-pilot.js';
 
 export const DRY_RUN_COPY = 'dry-run · 실제 발송 아님';
 
@@ -93,7 +93,6 @@ export function reportCardAction(entry, backend = 'ready') {
 }
 
 const ATTENDANCE_COPY = { present: '출석', late: '지각' };
-const adminRedoLabel = (value) => ADMIN_REDO_OPTIONS.find(([v]) => v === value)?.[1] || '';
 
 // Read-only facts shown beside the editor. Whitelisted keys only: anything else the server might
 // return (or a future field) is never rendered.
@@ -109,7 +108,7 @@ export function sourceSummaryRows(source) {
   const iv = source.intervention;
   if (iv && typeof iv === 'object') {
     add('실제 진행', iv.actual_progress);
-    add('재풀이(선생님)', iv.redo_result === 'not_checked' ? '' : adminRedoLabel(iv.redo_result));
+
     add('다음 첫 행동', iv.next_first_action);
     add('확정 숙제', iv.confirmed_homework);
   } else {
@@ -118,7 +117,7 @@ export function sourceSummaryRows(source) {
   const co = source.checkout;
   if (co && typeof co === 'object') {
     add('마무리 목표(학생)', goalLabel(co.goal_status));
-    add('재풀이(학생)', studentRedoLabel(co.redo_result));
+
     add('다음 문제', co.next_problem_refs);
   } else {
     add('체크아웃', '아직 없음');
