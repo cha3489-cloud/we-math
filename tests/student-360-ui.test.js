@@ -142,6 +142,7 @@ describe('student 360 domain', () => {
       intervention: { blocked_type: 'concept', redo_result: 'needs_help', actual_progress: 'LEAK3', next_first_action: 'LEAK4', confirmed_homework: 'LEAK5', blocked_note: 'LEAK6' } });
     expect(JSON.stringify(ses)).not.toMatch(/LEAK/);
     expect(ses.meta.join(' ')).toContain('개념에서 막힘');
+    expect(ses.meta.join(' ')).not.toMatch(/재풀이 성공|재풀이 도움 필요|재풀이 없음|재풀이 확인 안 함/);
   });
 });
 

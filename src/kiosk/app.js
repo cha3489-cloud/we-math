@@ -30,6 +30,10 @@ export function mountKiosk(document, { callKiosk, storage, resetMs = 12_000 }) {
     state.resetTimer = null;
     state.code = '';
     state.busy = false;
+    byId('kioskResultTitle').textContent = '';
+    byId('kioskResultDetail').textContent = '';
+    byId('kioskResultHint').textContent = '';
+    delete byId('kioskResult').dataset.tone;
     renderCode();
     if (!token()) {
       show('kioskSetup');
@@ -107,6 +111,7 @@ export function mountKiosk(document, { callKiosk, storage, resetMs = 12_000 }) {
   document.addEventListener('keydown', (event) => {
     if (byId('kioskKeypadPanel').hidden) return;
     if (/^\d$/.test(event.key) || event.key === 'Backspace') { event.preventDefault(); key(event.key); }
+    else if (event.key === 'Delete') { event.preventDefault(); key('clear'); }
     else if (event.key === 'Escape') { event.preventDefault(); home(); }
     else if (event.key === 'Enter') { event.preventDefault(); submit(); }
   });

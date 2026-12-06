@@ -62,9 +62,10 @@ begin
     return jsonb_build_object('result', 'not_found');
   end if;
 
-  -- Serialize every kiosk transition for one student. Concurrent retries must observe the state
-  -- committed by the first request before either request chooses a session.
-  perform 1 from public.students where id = v_student.id for update;
+  -- Serialize kiosk transitions for one student without taking a student row lock before the
+  -- established attendance -> student trigger order. The transaction advisory lock makes duplicate
+  -- kiosk requests converge without participating in that row-lock cycle.
+  perform pg_advisory_xact_lock(hashtextextended(v_student.id::text, 20261209));
   perform private.begin_trusted('kiosk', v_device_id);
 
   if p_action = 'auto' then
@@ -156,6 +157,23 @@ begin
       limit 1
       for update of r;
     if v_record.id is null then
+      -- A retry after a committed checkout must return the prior checkout, but only after proving
+      -- there is no untouched current session to check into.
+      select r.* into v_record
+        from public.attendance_records r
+        join public.class_sessions s on s.id = r.class_session_id
+        where r.student_id = v_student.id
+          and r.status in ('present', 'late')
+          and r.checked_out_at is not null
+          and s.status = 'scheduled'
+          and p_now between s.starts_at - interval '90 minutes' and s.ends_at + interval '6 hours'
+        order by r.checked_out_at desc, s.starts_at desc, r.id
+        limit 1;
+      if v_record.id is not null then
+        perform private.end_trusted();
+        return jsonb_build_object('result', 'already_checked_out',
+          'student_label', public.kiosk_mask_name(v_student.name), 'at', v_record.checked_out_at);
+      end if;
       perform private.end_trusted();
       return jsonb_build_object('result', 'not_found');
     end if;

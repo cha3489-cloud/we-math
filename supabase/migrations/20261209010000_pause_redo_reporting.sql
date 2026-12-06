@@ -77,3 +77,62 @@ begin
     '#{리포트}', array_to_string(v_lines, E'\n')), 1000);
 end;
 $$;
+
+-- The pre-existing Student 360 history function is retained privately as the data loader. The
+-- public wrapper strips only session-pilot redo_result keys; assignment/submission redo remains.
+alter function public.admin_student_360_history(uuid, text, timestamptz, text, integer) set schema private;
+alter function private.admin_student_360_history(uuid, text, timestamptz, text, integer) rename to student_360_history_raw;
+
+create function private.student_360_strip_session_redo(p_item jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  with checkout_stripped as (
+    select case
+      when jsonb_typeof(p_item -> 'checkout') = 'object'
+        then jsonb_set(p_item, '{checkout}', (p_item -> 'checkout') - 'redo_result', false)
+      else p_item
+    end as item
+  )
+  select case
+    when jsonb_typeof(item -> 'intervention') = 'object'
+      then jsonb_set(item, '{intervention}', (item -> 'intervention') - 'redo_result', false)
+    else item
+  end
+  from checkout_stripped
+$$;
+
+create function public.admin_student_360_history(
+  p_student_id uuid,
+  p_section text,
+  p_before_at timestamptz default null,
+  p_before_id text default null,
+  p_limit integer default null
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_result jsonb;
+  v_items jsonb;
+begin
+  v_result := private.student_360_history_raw(p_student_id, p_section, p_before_at, p_before_id, p_limit);
+  if p_section = 'sessions' and jsonb_typeof(v_result -> 'items') = 'array' then
+    select coalesce(jsonb_agg(private.student_360_strip_session_redo(e.value) order by e.ordinality), '[]'::jsonb)
+      into v_items
+      from jsonb_array_elements(v_result -> 'items') with ordinality e;
+    v_result := jsonb_set(v_result, '{items}', v_items, false);
+  end if;
+  return v_result;
+end;
+$$;
+
+revoke all on function private.student_360_history_raw(uuid, text, timestamptz, text, integer) from public, anon, authenticated, service_role;
+revoke all on function private.student_360_strip_session_redo(jsonb) from public, anon, authenticated, service_role;
+revoke all on function public.admin_student_360_history(uuid, text, timestamptz, text, integer) from public, anon, authenticated, service_role;
+grant execute on function public.admin_student_360_history(uuid, text, timestamptz, text, integer) to authenticated;

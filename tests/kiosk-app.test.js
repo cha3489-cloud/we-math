@@ -79,6 +79,10 @@ describe('entrance kiosk', () => {
     expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     expect($(document, 'kioskResult').hidden).toBe(true);
     expect($(document, 'kioskCodeDisplay').textContent).toBe('○○○○○○');
+    expect($(document, 'kioskResultTitle').textContent).toBe('');
+    expect($(document, 'kioskResultDetail').textContent).toBe('');
+    expect($(document, 'kioskResultHint').textContent).toBe('');
+    expect($(document, 'kioskResult').dataset.tone).toBeUndefined();
     expect(document.activeElement).toBe($(document, 'kioskCodeDisplay'));
     vi.useRealTimers();
   });
@@ -89,6 +93,14 @@ describe('entrance kiosk', () => {
     document.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect($(document, 'kioskKeypadPanel').hidden).toBe(false);
     expect(document.activeElement).toBe($(document, 'kioskCodeDisplay'));
+    expect($(document, 'kioskCodeDisplay').textContent).toBe('○○○○○○');
+    vi.useRealTimers();
+  });
+
+  it('clears the whole masked code with the hardware Delete key', () => {
+    const { document } = setup();
+    for (const key of '1234') press(document, key);
+    document.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
     expect($(document, 'kioskCodeDisplay').textContent).toBe('○○○○○○');
     vi.useRealTimers();
   });

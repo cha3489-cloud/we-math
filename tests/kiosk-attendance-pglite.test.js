@@ -35,6 +35,9 @@ describe('kiosk attendance core migration', () => {
 
     const out = await kiosk(s.token, 'auto', s.code, '2099-11-16T08:00:00Z');
     expect(out).toMatchObject({ result: 'checked_out', student_label: '가○○', at: '2099-11-16T08:00:00+00:00' });
+    const checkoutRetry = await kiosk(s.token, 'auto', s.code, '2099-11-16T08:00:01Z');
+    expect(checkoutRetry).toMatchObject({ result: 'already_checked_out', student_label: '가○○', at: '2099-11-16T08:00:00+00:00' });
+    expect(new Date((await db.query(`select checked_out_at from public.attendance_records where class_session_id=$1`, [s.session])).rows[0].checked_out_at).toISOString()).toBe('2099-11-16T08:00:00.000Z');
   }, 30_000);
 
   it('auto refuses an ambiguous overlapping-session check-in without mutating either attendance', async () => {
@@ -174,6 +177,12 @@ describe('kiosk attendance core migration', () => {
     expect(['checked_in', 'not_found']).toContain(viaService.result);
     expect(Object.keys(viaService).every((k) => ['result', 'status', 'student_label', 'at'].includes(k))).toBe(true);
   }, 30_000);
+
+  it('uses an advisory transaction lock instead of reversing attendance-to-student row lock order', () => {
+    const migration = readFileSync(new URL('../supabase/migrations/20261209000000_attendance_auto_kiosk.sql', import.meta.url), 'utf8');
+    expect(migration).toContain('pg_advisory_xact_lock(hashtextextended(v_student.id::text, 20261209))');
+    expect(migration).not.toMatch(/from public\.students where id = v_student\.id for update/);
+  });
 
   it('never writes plaintext codes, code hashes, or device tokens into audit rows', async () => {
     const s = await setup();
