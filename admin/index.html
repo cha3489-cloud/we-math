@@ -18,6 +18,7 @@
         <button type=button data-admin-view=calendar><span aria-hidden=true>▦</span>업무 캘린더</button>
         <p>학생 운영</p>
         <button type=button data-admin-view=admissions><span aria-hidden=true>✚</span>입학관리</button>
+        <button type=button data-admin-view=consultation-schedule><span aria-hidden=true>▦</span>학습시간 배정</button>
         <button type=button data-admin-view=students><span aria-hidden=true>♙</span>학생 관리</button>
         <button type=button data-admin-view=withdrawals><span aria-hidden=true>↪</span>퇴원 관리</button>
         <button type=button data-admin-view=manage data-admin-target=users><span aria-hidden=true>⚙</span>계정 관리</button>
@@ -254,6 +255,30 @@
       </aside>
     </div>
   </section><!-- /admissionsSection -->
+
+  <section id=consultationScheduleSection class="operations-surface schedule-planner" hidden aria-labelledby=schedulePlannerTitle>
+    <p class=operations-notice><strong>정원 판단 기록</strong><span>상담 후 가능한 학습시간을 학원 전체 동시 정원(6명)으로 검토합니다. 이 화면은 기존 수강·고정 반 시간표를 자동 변경하지 않습니다.</span></p>
+    <p id=scheduleError class=error role=alert></p><p id=scheduleResult class=student-registry-message role=status aria-live=polite></p>
+    <section class=operations-board aria-labelledby=schedulePlannerTitle>
+      <div class=operations-toolbar><div><p class=eyebrow>WEEKLY CAPACITY</p><h2 id=schedulePlannerTitle>주간 학습시간 현황</h2><p class=meta>확정 / 상담·체험 / 잔여 / 과정 구성을 30분 단위로 표시합니다. 선택 중인 학생 시간은 파란색 테두리로 강조됩니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button></div>
+      <div class=schedule-table-scroll><table id=scheduleWeeklyTable class=schedule-weekly-table><thead><tr><th scope=col>시간</th><th scope=col>월</th><th scope=col>화</th><th scope=col>수</th><th scope=col>목</th><th scope=col>금</th><th scope=col>토</th></tr></thead><tbody id=scheduleWeeklyBody></tbody></table></div>
+    </section>
+    <section class="operations-form-panel schedule-planner-form-panel" aria-labelledby=scheduleFormTitle>
+      <div><p class=eyebrow>AFTER CONSULTATION</p><h2 id=scheduleFormTitle>상담 학생 시간 배정</h2><p>상담 목록에서 학생을 먼저 선택하세요. 이름과 학년은 다시 입력하지 않습니다.</p></div>
+      <label>상담 학생<select id=scheduleInquiry><option value="">상담 완료 학생 선택</option></select></label>
+      <form id=scheduleAssignmentForm hidden novalidate>
+        <div class=form-two><label>과정<input id=scheduleCourse maxlength=120 required autocomplete=off></label><label>단원<input id=scheduleUnit maxlength=200 required autocomplete=off></label></div>
+        <div class=form-two><label>관리 방식<select id=scheduleMode><option value=basic>기본 · 평일 3일 × 120분</option><option value=intensive>집중 · 평일 2일 × 120분 + 토 180분</option></select></label><label>상태<select id=scheduleStatus><option value=consulting>상담중</option><option value=trial>체험예약</option><option value=confirmed>등록확정</option><option value=paused>휴원</option><option value=ended>종료</option></select></label></div>
+        <fieldset class=schedule-slot-fields><legend>주간 시간</legend>
+          <div class=form-two><label>요일 1<select data-slot-weekday><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>요일 1 시작<input data-slot-time type=time step=1800 value=15:00></label></div>
+          <div class=form-two><label>요일 2<select data-slot-weekday><option value=1>월</option><option value=2>화</option><option value=3 selected>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>요일 2 시작<input data-slot-time type=time step=1800 value=17:00></label></div>
+          <div class=form-two><label>요일 3<select data-slot-weekday><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5 selected>금</option><option value=6>토</option></select></label><label>요일 3 시작<input data-slot-time type=time step=1800 value=20:00></label></div>
+        </fieldset>
+        <label class=check><input id=scheduleMixReviewed type=checkbox> 이번 저장 전에 현재 시간대의 정원과 과정 구성을 직접 확인했습니다.</label>
+        <button id=scheduleSave type=submit>학습시간 배정 저장</button>
+      </form>
+    </section>
+  </section><!-- /consultationScheduleSection -->
 
   <section id=studentsSection class=operations-surface hidden>
     <div class="operations-notice student-pilot-notice"><strong id=studentRegistryModeLabel>테스트 데이터 모드</strong><span id=studentRegistryModeCopy>홍길동1·2·3은 기능 검증용 가상 학생입니다. 실제 학생·보호자 정보가 아니며 새로고침하면 초기화됩니다.</span></div>

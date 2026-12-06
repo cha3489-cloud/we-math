@@ -1,8 +1,9 @@
-const ADMIN_VIEWS = ['dashboard', 'calendar', 'admissions', 'students', 'withdrawals', 'attendance', 'review', 'manage', 'questions'];
+const ADMIN_VIEWS = ['dashboard', 'calendar', 'admissions', 'consultation-schedule', 'students', 'withdrawals', 'attendance', 'review', 'manage', 'questions'];
 const ADMIN_VIEW_COPY = {
   dashboard: ['운영', '오늘 할 일', '실제 제출·재풀이·질문 데이터에서 지금 처리할 항목만 봅니다.'],
   calendar: ['운영', '업무 캘린더', '인근 학교의 공식 학사일정과 학원 업무를 날짜별로 확인합니다.'],
   admissions: ['학생', '입학관리', '상담 접수부터 희망 시간표 선택, 학생·보호자·수강 등록 전환까지 한 화면에서 처리합니다.'],
+  'consultation-schedule': ['학생', '학습시간 배정', '상담 후 학습시간을 학원 전체 동시 정원과 과정 구성으로 검토하고 기록합니다.'],
   students: ['학생', '학생 관리', '학생 운영 원본과 수강·보호자 정보를 한 명씩 관리합니다.'],
   withdrawals: ['학생', '퇴원 관리', '퇴원·휴원 이력과 상담·복학 예정 상태를 보존합니다.'],
   attendance: ['수업운영', '출결·보강', '예정 수업부터 결석 연락, 보강 완료까지 실제 운영 상태를 기록합니다.'],
@@ -51,6 +52,7 @@ export function activateAdminView(document, requestedView, requestedTarget = '')
     attendance: document.getElementById('attendanceSection'),
     calendar: document.getElementById('calendarSection'),
     admissions: document.getElementById('admissionsSection'),
+    'consultation-schedule': document.getElementById('consultationScheduleSection'),
     students: document.getElementById('studentsSection'),
     withdrawals: document.getElementById('withdrawalsSection'),
     review: document.getElementById('reviewSection'),
