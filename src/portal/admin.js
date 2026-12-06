@@ -87,13 +87,19 @@ function refreshTodayOperations(navigation) {
 // 수업 개입 대기열(시범 운영, 기본 꺼짐): 대시보드 탭에서만 읽고, 같은 내비게이션 게이트를 쓴다.
 let sessionPilotAdmin = null;
 let sessionPilotNavigation = null;
+// Monotonic screen generation: unlike the mutable navigation token, this never becomes current
+// again after dashboard → another tab → dashboard. Async pilot/report work captures this value.
+let sessionPilotGeneration = 0;
 function refreshSessionPilot(navigation) {
   sessionPilotNavigation = navigation;
   if (!sessionPilotAdmin) {
     sessionPilotAdmin = bindSessionPilotAdmin(document, {
       client: supabase,
       isCurrent: () => isCurrentAdminNavigation(sessionPilotNavigation),
+      getGeneration: () => sessionPilotGeneration,
     });
+  } else {
+    sessionPilotAdmin.invalidate();
   }
   return sessionPilotAdmin.refresh();
 }
@@ -120,6 +126,7 @@ async function switchTab(tab, target = '') {
   studentRegistry.clearSecret();
   todayOperations?.clearSecret();
   const navigation = adminNavigationGate.begin();
+  sessionPilotGeneration += 1;
   const dashboard = tab === 'dashboard';
   const attendance = tab === 'attendance';
   const admissions = tab === 'admissions';

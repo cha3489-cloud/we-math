@@ -76,7 +76,10 @@ const defaults = {
     if (args.p_section === 'attendance') return servePages(ATT)(args);
     if (args.p_section === 'enrollments') return servePages(ENROLLMENTS)(args);
     if (args.p_section === 'assignments' || args.p_section === 'questions') return unlinked(args.p_section);
-    if (args.p_section === 'messages') return { data: { available: true, total: 1, limit: 20, has_more: false, next_cursor: null, items: [{ id: 'm1', message_type: 'absent', status: 'sent', dry_run: true, provider: 'dry_run', attempts: 1, created_at: '2026-11-20T00:00:00Z' }] } };
+    if (args.p_section === 'messages') return { data: { available: true, total: 2, limit: 20, has_more: false, next_cursor: null, items: [
+      { id: 'm2', message_type: 'daily_report', status: 'draft', dry_run: false, provider: null, attempts: 0, created_at: '2026-11-20T01:00:00Z', rendered_body: 'REPORT-BODY-CANARY' },
+      { id: 'm1', message_type: 'absent', status: 'sent', dry_run: true, provider: 'dry_run', attempts: 1, created_at: '2026-11-20T00:00:00Z' },
+    ] } };
     return { data: { available: true, total: 0, limit: 20, items: [], has_more: false, next_cursor: null } };
   },
 };
@@ -115,6 +118,10 @@ describe('student 360 domain', () => {
     const msg = describeHistoryItem('messages', { message_type: 'absent', status: 'sent', dry_run: true, provider: 'dry_run', created_at: '2026-11-20T00:00:00Z' });
     expect(msg.title).toContain('결석');
     expect(msg.badges).toContain('dry-run · 실제 발송 아님');
+    const report = describeHistoryItem('messages', { message_type: 'daily_report', status: 'queued', dry_run: true, created_at: '2026-11-20T00:00:00Z', rendered_body: 'BODY-LEAK' });
+    expect(report.title).toContain('데일리 리포트');
+    expect(report.badges).toContain('dry-run · 실제 발송 아님');
+    expect(JSON.stringify(report)).not.toContain('BODY-LEAK');
     expect(describeHistoryItem('assignments', { title: '쎈 3단원', attempts: 2, latest: { attempt_no: 2, status: 'needs_revision' }, redo_required: 3 }).meta.join(' ')).toContain('재풀이 필요 3문항');
     const adm = describeHistoryItem('admissions', { source: 'web_form', state: 'enrolled', created_at: '2026-11-01T00:00:00Z', history_total: 3 });
     expect(adm.meta.join(' ')).toContain('홈페이지 상담 신청');
@@ -230,7 +237,19 @@ describe('student 360 detail in 학생 관리', () => {
     expect(assignments.querySelector('[data-role=state]').textContent).toContain('이름·전화번호로 추정 연결하지 않습니다');
     const messages = await openSection(d, 'messages');
     expect(messages.textContent).toContain('dry-run · 실제 발송 아님');
+    expect(messages.textContent).toContain('데일리 리포트');
+    expect(messages.querySelectorAll('textarea, input')).toHaveLength(0);
+    expect(d.querySelector('#student360 #dailyReportWorkbench, #student360 .session-pilot-report')).toBeNull();
     expect(messages.textContent).toContain('이 화면에서는 메시지를 만들거나 보내지 않습니다');
+    // Explicit read-only copy, and the daily report row is a label only: no body, no create/edit/approve/send.
+    expect(messages.querySelector('.student-360-note').textContent).toContain('읽기 전용');
+    expect(messages.querySelector('.student-360-note').textContent).toContain('dry-run');
+    const reportRow = [...messages.querySelectorAll('[data-role=list] > li')].find((li) => li.textContent.includes('데일리 리포트'));
+    expect(reportRow).toBeTruthy();
+    expect(messages.textContent).not.toContain('REPORT-BODY-CANARY');
+    expect(reportRow.querySelectorAll('button, a, textarea, input, select')).toHaveLength(0);
+    const sectionButtons = [...messages.querySelectorAll('button')].map((b) => b.textContent);
+    expect(sectionButtons.filter((t) => /만들|편집|수정|승인|발송|발행|보내|전송/.test(t))).toEqual([]);
     const buttons = [...d.querySelectorAll('#student360 button')].map((b) => b.textContent);
     expect(buttons.some((t) => /발송|승인|보내기|전송/.test(t))).toBe(false);
   });

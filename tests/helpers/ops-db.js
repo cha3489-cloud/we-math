@@ -147,4 +147,5 @@ export const OPS_MIGRATIONS = [
   '20261116000000_session_pilot.sql',
   '20261205000000_admissions_enrollment.sql',
   '20261206000000_student_360_detail.sql',
+  '20261207000000_daily_report.sql',
 ];

@@ -22,7 +22,7 @@ const BUCKET_COPY = {
 };
 const BUCKET_ORDER = Object.keys(BUCKET_COPY);
 const STATUS_COPY = { scheduled: '예정', present: '출석', late: '지각', absent: '결석', excused: '사유 결석' };
-const MESSAGE_COPY = { present: '출석', late: '지각', missing: '출석 미확인', absent: '결석', checkout: '하원', makeup_offer: '보강 안내' };
+const MESSAGE_COPY = { present: '출석', late: '지각', missing: '출석 미확인', absent: '결석', checkout: '하원', makeup_offer: '보강 안내', daily_report: '데일리 리포트' };
 const MESSAGE_STATUS_COPY = { draft: '승인 대기', approved: '승인됨', queued: '발송 대기', sent: '발송', delivered: '전달 완료', failed: '실패', cancelled: '취소' };
 const EXCEPTION_COPY = { expected_late: '사전 지각', planned_absence: '사전 결석' };
 const OPS_FUNCTIONS = ['admin_run_attendance_followups', 'admin_today_operations'];

@@ -50,7 +50,7 @@ const QUESTION = { open: '답변 대기', answered: '답변 완료', closed: '�
 const SOURCE = { web_form: '홈페이지 상담 신청', manual: '직접 등록' };
 const ACTOR = { admin: '관리자', service: '홈페이지 접수', system: '시스템', kiosk: '키오스크', makeup_selection: '보강 선택' };
 const AUDIT_ACTION = { INSERT: '접수', UPDATE: '상태 변경' };
-const MESSAGE_TYPE = { present: '출석 알림', late: '지각 알림', missing: '미출석 확인', absent: '결석 알림', checkout: '하원 알림', makeup_offer: '보강 일정 안내' };
+const MESSAGE_TYPE = { present: '출석 알림', late: '지각 알림', missing: '미출석 확인', absent: '결석 알림', checkout: '하원 알림', makeup_offer: '보강 일정 안내', daily_report: '데일리 리포트' };
 const MESSAGE_STATUS = { draft: '초안', approved: '승인됨', queued: '발송 대기', sent: '발송 처리', delivered: '전달 확인', failed: '실패', cancelled: '취소' };
 // Fixed copy for the server's allowlisted failure_reason. The raw provider failure_code is never
 // rendered (it can carry provider free text or PII); any other value shows the generic reason.
