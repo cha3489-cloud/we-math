@@ -18,6 +18,20 @@ describe('Supabase migration workflow CLI', () => {
     expect(workflow).toContain('test "$actual" = "$EXPECTED_RELEASE_SHA"');
   });
 
+  it('keeps production database secrets out of checkout, install, and test steps', () => {
+    const beforeSteps = workflow.slice(0, workflow.indexOf('    steps:'));
+    expect(beforeSteps).not.toContain('secrets.SUPABASE_ACCESS_TOKEN');
+    expect(beforeSteps).not.toContain('secrets.SUPABASE_DB_PASSWORD');
+
+    for (const name of ['Check required secrets', 'Link project through the IPv4 pooler', 'Show pending migrations (dry run)', 'Apply migrations']) {
+      const start = workflow.indexOf(`- name: ${name}`);
+      const next = workflow.indexOf('\n      - name:', start + 1);
+      const step = workflow.slice(start, next === -1 ? workflow.length : next);
+      expect(step).toContain('SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}');
+      expect(step).toContain('SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}');
+    }
+  });
+
   it('uses an exact local Supabase CLI v2 pin for both migration commands', () => {
     expect(packageJson.devDependencies?.supabase).toBe('2.122.1');
     expect(packageLock.packages?.['node_modules/supabase']?.version).toBe('2.122.1');
@@ -41,7 +55,12 @@ describe('Supabase migration workflow CLI', () => {
     expect(linkIndex).toBeGreaterThan(secretCheckIndex);
     expect(dryRunIndex).toBeGreaterThan(linkIndex);
     expect(applyIndex).toBeGreaterThan(dryRunIndex);
-    expect(workflow).toContain('if [ "${{ inputs.confirm }}" != "APPLY" ]');
+    expect(workflow).not.toContain('if [ "${{ inputs.confirm }}" != "APPLY" ]');
+    expect(workflow).toContain('APPLY_CONFIRM: ${{ inputs.confirm }}');
+    expect(workflow).toContain('if [ "$APPLY_CONFIRM" != "APPLY" ]');
+    expect(workflow).not.toContain('if [ "${{ inputs.mode }}" = "dry-run" ]');
+    expect(workflow).toContain('RUN_MODE: ${{ inputs.mode }}');
+    expect(workflow).toContain('if [ "$RUN_MODE" = "dry-run" ]');
     expect(workflow).toContain("if: ${{ inputs.mode == 'apply' }}");
   });
 });
