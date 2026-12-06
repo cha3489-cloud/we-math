@@ -58,6 +58,9 @@ describe('Supabase migration workflow CLI', () => {
     expect(workflow).not.toContain('if [ "${{ inputs.confirm }}" != "APPLY" ]');
     expect(workflow).toContain('APPLY_CONFIRM: ${{ inputs.confirm }}');
     expect(workflow).toContain('if [ "$APPLY_CONFIRM" != "APPLY" ]');
+    expect(workflow).not.toContain('if [ "${{ inputs.mode }}" = "dry-run" ]');
+    expect(workflow).toContain('RUN_MODE: ${{ inputs.mode }}');
+    expect(workflow).toContain('if [ "$RUN_MODE" = "dry-run" ]');
     expect(workflow).toContain("if: ${{ inputs.mode == 'apply' }}");
   });
 });

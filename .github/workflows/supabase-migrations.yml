@@ -114,8 +114,10 @@ jobs:
             --password "$SUPABASE_DB_PASSWORD"
 
       - name: Next step
+        env:
+          RUN_MODE: ${{ inputs.mode }}
         run: |
-          if [ "${{ inputs.mode }}" = "dry-run" ]; then
+          if [ "$RUN_MODE" = "dry-run" ]; then
             echo "Dry run only. If the pending migration list is correct, rerun this workflow with mode=apply and confirm=APPLY."
           else
             echo "Apply step completed. Share this workflow run log for post-migration verification."
