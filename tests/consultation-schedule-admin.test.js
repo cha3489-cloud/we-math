@@ -12,12 +12,12 @@ const sectionHtml = html.slice(start, html.indexOf('<!-- /consultationScheduleSe
 const flush = async () => { for (let i=0;i<8;i+=1) await new Promise((r)=>setTimeout(r,0)); };
 const deferred = () => { let resolve; const promise = new Promise((r)=>{resolve=r;}); return { promise, resolve }; };
 const payload = (name='학생') => ({ capacity: 6, inquiries: [{ id:'i1', student_name:name, grade:'중2', state:'consulted' }], assignments: [], occupancy: [{ weekday:1,start_time:'15:00',confirmed:2,tentative:1,remaining:3,mix:[{label:'중2 · 공통수학 · 함수',count:3}]}] });
-function setup(responses=[{ data: payload() }]) {
+function setup(responses=[{ data: payload() }], options={}) {
   const d = new JSDOM(`<main>${sectionHtml}</main>`).window.document;
   const calls=[];
   const client={rpc:vi.fn(async(fn,args)=>{calls.push([fn,args]); const next=responses.length>1?responses.shift():responses[0]; return typeof next==='function'?next(fn,args):next;})};
   let n=0;
-  const controller=bindConsultationScheduleAdmin(d,{client,newRequestId:()=>`00000000-0000-4000-8000-${String(++n).padStart(12,'0')}`});
+  const controller=bindConsultationScheduleAdmin(d,{client,isCurrent:options.isCurrent,newRequestId:()=>`00000000-0000-4000-8000-${String(++n).padStart(12,'0')}`});
   return {d,calls,controller};
 }
 
@@ -77,6 +77,28 @@ describe('학습시간 배정 admin view', () => {
     expect(d.getElementById('scheduleResult').textContent).toContain('저장했습니다');
     expect(d.getElementById('scheduleMixReviewed').checked).toBe(false);
     expect(d.querySelectorAll('.schedule-current-target').length).toBeGreaterThan(0);
+  });
+
+  it('re-enables save after an in-flight save settles while the operator is on another view', async () => {
+    const pending=deferred(); let current=true;
+    const ctx=setup([{data:payload()},()=>pending.promise,{data:payload()}],{isCurrent:()=>current});
+    await ctx.controller.refresh();
+    const d=ctx.d; d.getElementById('scheduleInquiry').value='i1'; d.getElementById('scheduleInquiry').dispatchEvent(new d.defaultView.Event('change'));
+    d.getElementById('scheduleCourse').value='중2 수학'; d.getElementById('scheduleUnit').value='함수'; d.getElementById('scheduleMixReviewed').checked=true;
+    d.getElementById('scheduleAssignmentForm').dispatchEvent(new d.defaultView.Event('submit',{bubbles:true,cancelable:true}));
+    await flush(); expect(d.getElementById('scheduleSave').disabled).toBe(true);
+    current=false; pending.resolve({data:{result:'saved'}}); await flush();
+    expect(d.getElementById('scheduleSave').disabled).toBe(false);
+    current=true; await ctx.controller.refresh();
+    expect(d.getElementById('scheduleSave').disabled).toBe(false);
+  });
+
+  it('gives each time input a distinct accessible label and 44px mobile target contract', () => {
+    expect(sectionHtml).toContain('요일 1 시작<input data-slot-time');
+    expect(sectionHtml).toContain('요일 2 시작<input data-slot-time');
+    expect(sectionHtml).toContain('요일 3 시작<input data-slot-time');
+    const css=readFileSync(resolve(root,'src/portal/portal.css'),'utf8');
+    expect(css).toMatch(/\.schedule-planner (?:button|input|select)[^{]*\{[^}]*min-height:44px/);
   });
 
   it('uses DOM text APIs and contains no unsafe innerHTML sink', () => {

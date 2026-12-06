@@ -158,7 +158,7 @@ export function bindConsultationScheduleAdmin(document, {
       if (active()) byId('scheduleResult').textContent = scheduleErrorCopy(error);
     } finally {
       state.busy = false;
-      if (active()) byId('scheduleSave').disabled = false;
+      if (!state.destroyed) byId('scheduleSave').disabled = false;
     }
   }
 
