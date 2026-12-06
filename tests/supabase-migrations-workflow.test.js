@@ -55,7 +55,9 @@ describe('Supabase migration workflow CLI', () => {
     expect(linkIndex).toBeGreaterThan(secretCheckIndex);
     expect(dryRunIndex).toBeGreaterThan(linkIndex);
     expect(applyIndex).toBeGreaterThan(dryRunIndex);
-    expect(workflow).toContain('if [ "${{ inputs.confirm }}" != "APPLY" ]');
+    expect(workflow).not.toContain('if [ "${{ inputs.confirm }}" != "APPLY" ]');
+    expect(workflow).toContain('APPLY_CONFIRM: ${{ inputs.confirm }}');
+    expect(workflow).toContain('if [ "$APPLY_CONFIRM" != "APPLY" ]');
     expect(workflow).toContain("if: ${{ inputs.mode == 'apply' }}");
   });
 });

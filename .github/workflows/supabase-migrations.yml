@@ -101,9 +101,10 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          APPLY_CONFIRM: ${{ inputs.confirm }}
         run: |
           set -euo pipefail
-          if [ "${{ inputs.confirm }}" != "APPLY" ]; then
+          if [ "$APPLY_CONFIRM" != "APPLY" ]; then
             echo "To apply migrations, rerun with mode=apply and confirm=APPLY" >&2
             exit 1
           fi
