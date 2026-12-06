@@ -20,6 +20,15 @@ describe('attendance HMAC secret bootstrap in the deploy workflow', () => {
     expect(workflow.match(/test "\$actual" = "\$EXPECTED_RELEASE_SHA"/g) || []).toHaveLength(2);
   });
 
+  it('keeps the production access token out of checkout, verification, setup, and install', () => {
+    const beforeSteps = deploy.slice(0, deploy.indexOf('    steps:'));
+    expect(beforeSteps).not.toContain('secrets.SUPABASE_ACCESS_TOKEN');
+    for (const name of ['Check deployment credential', 'Bootstrap attendance HMAC function secret (first run only)', 'Deploy attendance-code', 'Deploy parent-message-dispatch']) {
+      const step = steps.find((s) => s.includes(`name: ${name}`)) ?? '';
+      expect(step).toContain('SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}');
+    }
+  });
+
   it('has a bootstrap step that runs before either function deploys', () => {
     expect(bootstrapIndex).toBeGreaterThan(-1);
     expect(bootstrapIndex).toBeLessThan(indexOfStep('functions deploy attendance-code'));
