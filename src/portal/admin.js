@@ -27,19 +27,22 @@ import calendarData from './school-calendar-data.json';
 import { bindSchoolCalendar } from './school-calendar.js';
 import { bindStudentRegistry } from './student-registry.js';
 import { createStudentRegistryRepository } from './student-registry-repository.js';
-import { createAttendanceCodeIssuer } from './attendance-code.js';
+import { createAttendanceCodeIssuer, createAttendanceCodeReader } from './attendance-code.js';
 import { bindStudent360 } from './student-360-detail.js';
 import { createStudent360Repository } from './student-360-repository.js';
 
 const byId = (id) => document.getElementById(id);
 bindSchoolCalendar(document, calendarData);
-// Attendance numbers are issued only through the authenticated attendance-code Edge Function.
+// Attendance numbers are issued through the Edge Function and read only through the selected-student
+// active-admin RPC. Neither path writes browser storage or broad list/360 payloads.
 const issueAttendanceCode = createAttendanceCodeIssuer(invokeAuthenticated);
+const readAttendanceCode = createAttendanceCodeReader(supabase);
 // 학생 360도 통합 상세: read-only admin RPCs, opened from the registry's existing 상세 action.
 const student360 = bindStudent360(document, { repository: createStudent360Repository(supabase) });
 const studentRegistry = bindStudentRegistry(document, undefined, {
   repository: createStudentRegistryRepository(supabase),
   issueAttendanceCode,
+  readAttendanceCode,
   detailView: student360,
 });
 const showError = (el, message) => { el.textContent = message || ''; };

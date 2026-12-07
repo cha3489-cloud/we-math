@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAttendanceCodeIssuer } from '../src/portal/attendance-code.js';
+import { createAttendanceCodeIssuer, createAttendanceCodeReader } from '../src/portal/attendance-code.js';
 
 const STUDENT = '00000000-0000-4000-8000-000000000001';
 
@@ -15,5 +15,18 @@ describe('admin attendance code issuer', () => {
     const invoke = vi.fn();
     await expect(createAttendanceCodeIssuer(invoke)('test-student-1')).rejects.toThrow();
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('reads only the selected student current code through the narrow admin RPC', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: { state: 'retrievable', code: '482913' }, error: null });
+    await expect(createAttendanceCodeReader({ rpc })(STUDENT)).resolves.toEqual({ state: 'retrievable', code: '482913' });
+    expect(rpc).toHaveBeenCalledWith('admin_read_attendance_code', { p_student_id: STUDENT });
+
+    rpc.mockResolvedValueOnce({ data: { state: 'none' }, error: null });
+    await expect(createAttendanceCodeReader({ rpc })(STUDENT)).resolves.toEqual({ state: 'none' });
+    rpc.mockResolvedValueOnce({ data: { state: 'legacy_unavailable' }, error: null });
+    await expect(createAttendanceCodeReader({ rpc })(STUDENT)).resolves.toEqual({ state: 'legacy_unavailable' });
+    rpc.mockResolvedValueOnce({ data: { state: 'retrievable', code: 'not-six-digits' }, error: null });
+    await expect(createAttendanceCodeReader({ rpc })(STUDENT)).rejects.toThrow(/응답/);
   });
 });

@@ -8,9 +8,16 @@ const TEST_HMAC_KEY = 'pglite-test-only-hmac-key-not-a-real-secret';
 export const testVerifier = (code) => attendanceVerifier(TEST_HMAC_KEY, code);
 
 let codeCounter = 0;
-// Simulates the Edge Function issue path: plaintext stays in the test, only the verifier is stored.
+// Simulates the Edge Function issue path. New migration chains use the atomic private-value RPC;
+// focused legacy-core tests still exercise the original verifier-only function.
 export async function issueTestCode(db, studentId, code = String(400000 + (codeCounter += 7919) % 500000).padStart(6, '0')) {
-  await db.query(`select public.admin_store_attendance_code_verifier($1, $2)`, [studentId, await testVerifier(code)]);
+  const verifier = await testVerifier(code);
+  const hasRetrieval = (await db.query(`select to_regprocedure('public.service_issue_attendance_code(uuid,uuid,text,text)') is not null as ok`)).rows[0].ok;
+  if (hasRetrieval) {
+    await db.query(`select public.service_issue_attendance_code($1, $2, $3, $4)`, [ADMIN, studentId, verifier, code]);
+  } else {
+    await db.query(`select public.admin_store_attendance_code_verifier($1, $2)`, [studentId, verifier]);
+  }
   return code;
 }
 
@@ -166,4 +173,5 @@ export const OPS_MIGRATIONS = [
   '20261209010000_pause_redo_reporting.sql',
   '20261210000000_individual_attendance_sessions.sql',
   '20261211000000_solapi_alimtalk_adapter.sql',
+  '20261212000000_admin_attendance_code_retrieval.sql',
 ];

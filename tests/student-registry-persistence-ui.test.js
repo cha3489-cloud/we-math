@@ -102,8 +102,8 @@ describe('persistent student registry UI', () => {
     const secret = dom.window.document.getElementById('studentRegistryCodeSecret').textContent;
     expect(secret).toContain('신규학생');
     expect(secret).toContain('482913');
-    expect(secret).toContain('다시 볼 수 없습니다');
-    // Opening any detail hides the one-time number.
+    expect(secret).toContain('학생 상세를 다시 열어 확인할 수 있습니다');
+    // Opening any detail synchronously clears the just-issued rendering before an optional fresh read.
     dom.window.document.querySelector('button[data-student-id="db-student-2"]').click();
     expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toBe('');
   });
@@ -144,6 +144,38 @@ describe('persistent student registry UI', () => {
     expect(repository.create).toHaveBeenCalledTimes(1);
     expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('730148');
     expect(dom.window.document.getElementById('studentRegistryStatusMessage').textContent).toContain('출석번호를 발급했습니다');
+  });
+
+  it('loads the current attendance number only after a saved student detail is opened', async () => {
+    const dom = persistenceDom();
+    const readAttendanceCode = vi.fn().mockResolvedValue({ state: 'retrievable', code: '482913' });
+    const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
+    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, readAttendanceCode });
+
+    await controller.loadRemote();
+    expect(readAttendanceCode).not.toHaveBeenCalled();
+    dom.window.document.querySelector('button[data-student-id="db-student-1"]').click();
+    await controller.whenIdle();
+
+    expect(readAttendanceCode).toHaveBeenCalledWith('db-student-1');
+    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('현재 출석번호: 482913');
+  });
+
+  it('tells the admin an active legacy number cannot be displayed and must be reissued', async () => {
+    const dom = persistenceDom();
+    const readAttendanceCode = vi.fn().mockResolvedValue({ state: 'legacy_unavailable' });
+    const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
+    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, readAttendanceCode });
+
+    await controller.loadRemote();
+    dom.window.document.querySelector('button[data-student-id="db-student-1"]').click();
+    await controller.whenIdle();
+
+    const copy = dom.window.document.getElementById('studentRegistryCodeSecret').textContent;
+    expect(copy).toContain('기존 출석번호');
+    expect(copy).toContain('표시할 수 없습니다');
+    expect(copy).toContain('재발급');
+    expect(copy).not.toContain('발급된 출석번호가 없습니다');
   });
 
   it('offers code issuance only for saved students in persistent mode and reports a failed reissue truthfully', async () => {
@@ -371,6 +403,37 @@ describe('persistent student registry UI', () => {
       expectNoRawCode(doc, '654321');
     });
 
+    it('keeps a committed reissue authoritative when the same detail is reopened before commit', async () => {
+      const dom = persistenceDom();
+      const doc = dom.window.document;
+      const reads = [];
+      const readAttendanceCode = vi.fn(() => { const d = deferred(); reads.push(d); return d.promise; });
+      const issue = deferred();
+      const issueAttendanceCode = vi.fn(() => issue.promise);
+      const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode, issueAttendanceCode });
+      await controller.loadRemote();
+
+      const detailButton = doc.querySelector('button[data-student-id="db-student-1"]');
+      detailButton.click();
+      reads[0].resolve({ state: 'retrievable', code: '482913' });
+      await flush();
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
+
+      doc.getElementById('studentRegistryIssueCode').click();
+      detailButton.click();
+      reads[1].resolve({ state: 'retrievable', code: '482913' });
+      await flush();
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
+
+      issue.resolve({ code: '730148', issue_kind: 'rotated' });
+      await flush();
+      await flush();
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('출석번호: 730148');
+      expect(doc.body.textContent).not.toContain('현재 출석번호: 482913');
+      expect(text(doc, 'studentRegistryStatusMessage')).toContain('재발급했습니다');
+    });
+
     it('does not resurface a late response after navigating away and back to the same student', async () => {
       const { doc, controller, pending } = await detailWithPendingIssue();
       controller.clearSecret(); // leave the registry tab
@@ -477,5 +540,42 @@ describe('persistent student registry UI', () => {
       expectNoRawCode(doc, '445566');
       expect(text(doc, 'studentRegistryStatusMessage')).not.toContain('첫 출석번호를 발급했습니다');
     });
+  });
+
+  it('drops stale current-code reads on selection change and explicit clear', async () => {
+    const dom = persistenceDom();
+    const doc = dom.window.document;
+    const pending = [];
+    const deferredRead = () => {
+      let resolve;
+      const promise = new Promise((done) => { resolve = done; });
+      pending.push({ promise, resolve });
+      return promise;
+    };
+    const students = [
+      savedStudent(),
+      savedStudent({ id: 'db-student-2', name: '두번째학생' }),
+    ];
+    const readAttendanceCode = vi.fn(deferredRead);
+    const repository = { list: vi.fn().mockResolvedValue(students), create: vi.fn(), update: vi.fn() };
+    const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode });
+    await controller.loadRemote();
+
+    doc.querySelector('button[data-student-id="db-student-1"]').click();
+    doc.querySelector('button[data-student-id="db-student-2"]').click();
+    pending[0].resolve({ state: 'retrievable', code: '111111' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(doc.body.textContent).not.toContain('111111');
+
+    pending[1].resolve({ state: 'retrievable', code: '222222' });
+    await controller.whenIdle();
+    expect(doc.getElementById('studentRegistryCodeSecret').textContent).toContain('222222');
+
+    doc.querySelector('button[data-student-id="db-student-1"]').click();
+    controller.clearSecret();
+    pending[2].resolve({ state: 'retrievable', code: '333333' });
+    await controller.whenIdle();
+    expect(doc.body.textContent).not.toContain('333333');
+    expect(doc.getElementById('studentRegistryCodeSecret').textContent).toBe('');
   });
 });
