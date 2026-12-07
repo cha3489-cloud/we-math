@@ -118,7 +118,7 @@ describe('operations migration chain', () => {
     expect(pub.filter((f) => f.anon).map((f) => f.sig).sort()).toEqual(ANON_RPC);
     const service = pub.filter((f) => f.name.startsWith('service_'));
     expect(service.map((f) => f.name).sort()).toEqual([
-      'service_claim_parent_messages', 'service_claim_solapi_daily_reports', 'service_kiosk_attendance', 'service_operations_tick',
+      'service_claim_parent_messages', 'service_claim_solapi_daily_reports', 'service_issue_attendance_code', 'service_kiosk_attendance', 'service_operations_tick',
       'service_record_admission_inquiry', 'service_record_delivery_receipt', 'service_record_delivery_result', 'service_record_solapi_receipt',
       'service_run_attendance_followups',
     ]);

@@ -98,6 +98,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   if (!rows) return null;
   const repository = options.repository || null;
   const issueAttendanceCode = typeof options.issueAttendanceCode === 'function' ? options.issueAttendanceCode : null;
+  const readAttendanceCode = typeof options.readAttendanceCode === 'function' ? options.readAttendanceCode : null;
   // Optional read-only 360 view (student-360-detail.js). The edit form stays the same form, now in a
   // secondary collapsed panel while a saved student is shown; create mode opens it and hides the view.
   const detailView = options.detailView || null;
@@ -128,6 +129,8 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     loadGeneration: 0,
     orphanSecret: false,
     secretEpoch: 0,
+    issueEpoch: 0,
+    pendingIssueStudentId: null,
   };
 
   const setFixtureMode = (copy = '홍길동1·2·3은 기능 검증용 가상 학생입니다. 실제 정보가 아니며 새로고침하면 초기화됩니다.') => {
@@ -146,25 +149,53 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     if (newButton) newButton.disabled = false;
   };
 
-  // The plaintext attendance number is shown once, outside the roster, and cleared on any navigation.
-  // The raw number never goes to the general status message; without a secret container it is not shown.
-  // Clearing also bumps secretEpoch so every in-flight issuance response is discarded on arrival.
-  const clearCodeSecret = () => {
+  // Attendance numbers are rendered only in the dedicated detail container and are synchronously
+  // cleared on every navigation/selection change. secretEpoch invalidates reads; issueEpoch retires
+  // issuance only at real intent boundaries, while a same-student reopen keeps its pending commit.
+  const clearCodeSecret = ({ retireIssue = true } = {}) => {
     state.secretEpoch += 1;
+    if (retireIssue) {
+      state.issueEpoch += 1;
+      state.pendingIssueStudentId = null;
+    }
     if (codeSecret) codeSecret.textContent = '';
     state.orphanSecret = false;
   };
-  const showCodeSecret = (student, code) => {
+  const showIssuedCode = (student, code) => {
     if (!codeSecret) return false;
-    codeSecret.textContent = `${student?.name || '학생'} 출석번호: ${code} · 학생에게 직접 전달하세요. 이 화면을 벗어나면 다시 볼 수 없습니다.`;
+    codeSecret.textContent = `${student?.name || '학생'} 출석번호: ${code} · 학생에게 직접 전달하세요. 학생 상세를 다시 열어 확인할 수 있습니다.`;
+    return true;
+  };
+  const showCurrentCode = (student, result) => {
+    if (!codeSecret) return false;
+    if (result.state === 'legacy_unavailable') {
+      codeSecret.textContent = `${student?.name || '학생'}의 기존 출석번호는 현재 표시할 수 없습니다. 기존 번호는 계속 사용할 수 있으며, 번호 확인이 필요하면 재발급하세요.`;
+    } else if (result.state === 'retrievable') {
+      codeSecret.textContent = `${student?.name || '학생'} 현재 출석번호: ${result.code}`;
+    } else {
+      codeSecret.textContent = `${student?.name || '학생'}에게 발급된 출석번호가 없습니다.`;
+    }
     return true;
   };
   const syncCodeSection = () => {
     const canIssue = Boolean(state.mode === 'persistent' && state.formMode === 'edit' && state.selectedId);
-    if (issueCodeButton) issueCodeButton.disabled = !canIssue;
+    if (issueCodeButton) issueCodeButton.disabled = !canIssue || state.pendingIssueStudentId !== null;
     if (!codeSection) return;
     // orphanSecret: the code was issued but the roster refresh failed, so no saved detail is selectable.
     codeSection.hidden = !(canIssue || state.orphanSecret);
+  };
+
+  const loadCurrentCode = async (student) => {
+    if (!readAttendanceCode || state.mode !== 'persistent' || state.formMode !== 'edit') return;
+    const epoch = state.secretEpoch;
+    const isCurrent = () => epoch === state.secretEpoch && state.selectedId === student.id && state.formMode === 'edit';
+    if (codeSecret) codeSecret.textContent = '현재 출석번호를 불러오는 중입니다.';
+    try {
+      const result = await readAttendanceCode(student.id);
+      if (isCurrent()) showCurrentCode(student, result);
+    } catch {
+      if (isCurrent() && codeSecret) codeSecret.textContent = '현재 출석번호를 불러오지 못했습니다. 잠시 후 상세를 다시 열어 주세요.';
+    }
   };
 
   const closeDetail = () => {
@@ -205,8 +236,10 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     if (editPanel && !sameStudent) editPanel.open = false;
     detail.hidden = false;
     detailView?.show(student, { mode: state.mode });
-    clearCodeSecret();
+    const preservePendingIssue = sameStudent && state.pendingIssueStudentId === student.id;
+    clearCodeSecret({ retireIssue: !preservePendingIssue });
     syncCodeSection();
+    state.pending = loadCurrentCode(student);
   };
 
   const openCreate = () => {
@@ -341,7 +374,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
       if (created) openDetail(created.id);
       const refreshNote = refreshed ? '' : ' 목록 새로고침에 실패했습니다. 페이지를 새로고침해 주세요.';
       if (issued) {
-        const shown = showCodeSecret(created || payload, issued.code);
+        const shown = showIssuedCode(created || payload, issued.code);
         if (shown && !created) { state.orphanSecret = true; syncCodeSection(); }
         message.textContent = shown
           ? `학생을 등록하고 첫 출석번호를 발급했습니다.${refreshNote}`
@@ -363,15 +396,19 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     if (!student) return;
     if (issueCodeButton) issueCodeButton.disabled = true;
     clearCodeSecret();
-    const epoch = state.secretEpoch;
-    // Any clearSecret (navigation/logout/pagehide), detail change or newer issuance bumps the epoch;
-    // a response for a superseded intent writes nothing — no number, no stale success/failure copy.
-    const isCurrent = () => epoch === state.secretEpoch && state.selectedId === student.id;
+    const issueEpoch = state.issueEpoch;
+    state.pendingIssueStudentId = student.id;
+    // A same-student detail reopen may start a pre-commit read, but it does not retire the pending
+    // issuance. Navigation, another selection, clearSecret, or a newer issuance still does.
+    const isCurrent = () => issueEpoch === state.issueEpoch && state.selectedId === student.id;
     message.textContent = '';
     try {
       const issued = await issueFor(student.id);
       if (!isCurrent()) return;
-      showCodeSecret(student, issued.code);
+      // The committed issue result is authoritative. Retire every read started before commit before
+      // publishing the replacement, so a stale pre-commit code cannot overwrite it afterward.
+      clearCodeSecret({ retireIssue: false });
+      showIssuedCode(student, issued.code);
       message.textContent = issued.issue_kind === 'rotated'
         ? '출석번호를 재발급했습니다. 이전 번호는 즉시 폐기됐습니다.'
         : '출석번호를 발급했습니다.';
@@ -379,7 +416,10 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
       if (!isCurrent()) return;
       message.textContent = `출석번호를 발급하지 못했습니다. 다시 시도해 주세요. (${reason(error)})`;
     } finally {
-      if (isCurrent()) syncCodeSection();
+      if (isCurrent()) {
+        state.pendingIssueStudentId = null;
+        syncCodeSection();
+      }
     }
   };
 

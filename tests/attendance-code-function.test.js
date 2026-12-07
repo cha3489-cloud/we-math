@@ -16,6 +16,7 @@ const root = resolve(import.meta.dirname, '..');
 const TEST_KEY = 'test-only-hmac-key-0123456789abcdefghijklmnop';
 const TOKEN = 'a'.repeat(64);
 const SERVICE_KEY = 'test-service-role-key';
+const ADMIN = '00000000-0000-4000-8000-0000000000a1';
 const STUDENT = '00000000-0000-4000-8000-000000000001';
 const ORIGIN = 'https://sequencemath.co.kr';
 
@@ -29,11 +30,12 @@ function request(body, { auth, origin = ORIGIN, ip = '198.51.100.7', method = 'P
   });
 }
 
-function harness({ env = { ATTENDANCE_CODE_HMAC_SECRET: TEST_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY }, serviceRpc, userRpc, random } = {}) {
+function harness({ env = { ATTENDANCE_CODE_HMAC_SECRET: TEST_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY }, serviceRpc, userRpc, getUser, random } = {}) {
   const logs = [];
   const service = vi.fn(serviceRpc ?? (async () => ({ data: { result: 'not_found' }, error: null })));
   const user = vi.fn(userRpc ?? (async (fn) => (fn === 'is_admin' ? { data: true, error: null } : { data: { issue_kind: 'issued' }, error: null })));
-  const userClient = vi.fn(() => ({ rpc: user }));
+  const authUser = vi.fn(getUser ?? (async () => ({ data: { user: { id: ADMIN } }, error: null })));
+  const userClient = vi.fn(() => ({ rpc: user, getUser: authUser }));
   const handler = createAttendanceCodeHandler({
     env: (name) => env[name],
     serviceRpc: service,
@@ -41,7 +43,7 @@ function harness({ env = { ATTENDANCE_CODE_HMAC_SECRET: TEST_KEY, SUPABASE_SERVI
     random,
     log: (...args) => logs.push(args.map(String).join(' ')),
   });
-  return { handler, service, user, userClient, logs };
+  return { handler, service, user, authUser, userClient, logs };
 }
 
 describe('attendance code HMAC domain', () => {
@@ -180,26 +182,43 @@ describe('attendance-code edge handler: admin issue operation', () => {
     for (const h of [none, service, nonAdmin]) expect(h.service).not.toHaveBeenCalled();
   });
 
-  it('stores only the verifier through the user-scoped admin RPC and returns the plaintext once', async () => {
-    const { handler, user, userClient, service, logs } = harness();
+  it('rejects a bearer token whose canonical user cannot be resolved', async () => {
+    const invalid = harness({ getUser: async () => ({ data: { user: null }, error: { message: 'invalid jwt' } }) });
+    const response = await invalid.handler(request({ op: 'issue', student_id: STUDENT }, { auth: 'invalid-jwt' }));
+    expect(response.status).toBe(401);
+    expect(invalid.user).not.toHaveBeenCalled();
+    expect(invalid.service).not.toHaveBeenCalled();
+  });
+
+  it('resolves the canonical admin identity then stores through the service-only issue RPC', async () => {
+    const { handler, user, authUser, userClient, service, logs } = harness({
+      serviceRpc: async (fn) => fn === 'service_issue_attendance_code'
+        ? { data: { issue_kind: 'issued' }, error: null }
+        : { data: { result: 'not_found' }, error: null },
+    });
     const response = await handler(request({ op: 'issue', student_id: STUDENT }, { auth: 'admin-jwt' }));
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.code).toMatch(/^\d{6}$/);
     expect(Object.keys(body).sort()).toEqual(['code', 'issue_kind']);
     expect(userClient).toHaveBeenCalledWith('admin-jwt');
-    const store = user.mock.calls.find((c) => c[0] === 'admin_store_attendance_code_verifier');
-    expect(store[1]).toEqual({ p_student_id: STUDENT, p_code_verifier: await attendanceVerifier(TEST_KEY, body.code) });
-    expect(JSON.stringify(store[1])).not.toContain(body.code);
-    expect(service).not.toHaveBeenCalled();
+    expect(authUser).toHaveBeenCalledTimes(1);
+    expect(user.mock.calls.map((call) => call[0])).toEqual(['is_admin']);
+    const store = service.mock.calls.find((c) => c[0] === 'service_issue_attendance_code');
+    expect(store[1]).toEqual({
+      p_actor_id: ADMIN,
+      p_student_id: STUDENT,
+      p_code_verifier: await attendanceVerifier(TEST_KEY, body.code),
+      p_code: body.code,
+    });
     expect(logs.join('\n')).not.toContain(body.code);
   });
 
   it('retries a verifier uniqueness collision with a fresh code, boundedly', async () => {
     let stores = 0;
     const collide = harness({
-      userRpc: async (fn) => {
-        if (fn === 'is_admin') return { data: true, error: null };
+      serviceRpc: async (fn) => {
+        if (fn !== 'service_issue_attendance_code') return { data: null, error: null };
         stores += 1;
         return stores < 3 ? { data: null, error: { code: '23505', message: 'duplicate' } } : { data: { issue_kind: 'rotated' }, error: null };
       },
@@ -207,22 +226,22 @@ describe('attendance-code edge handler: admin issue operation', () => {
     const ok = await collide.handler(request({ op: 'issue', student_id: STUDENT }, { auth: 'admin-jwt' }));
     expect(ok.status).toBe(200);
     expect((await ok.json()).issue_kind).toBe('rotated');
-    const verifiers = collide.user.mock.calls.filter((c) => c[0] !== 'is_admin').map((c) => c[1].p_code_verifier);
+    const verifiers = collide.service.mock.calls.map((c) => c[1].p_code_verifier);
     expect(new Set(verifiers).size).toBe(3);
 
-    const always = harness({ userRpc: async (fn) => (fn === 'is_admin' ? { data: true, error: null } : { data: null, error: { code: '23505', message: 'duplicate' } }) });
+    const always = harness({ serviceRpc: async () => ({ data: null, error: { code: '23505', message: 'duplicate' } }) });
     const failed = await always.handler(request({ op: 'issue', student_id: STUDENT }, { auth: 'admin-jwt' }));
     expect(failed.status).toBe(409);
-    expect(always.user.mock.calls.filter((c) => c[0] !== 'is_admin').length).toBeLessThanOrEqual(8);
+    expect(always.service.mock.calls.length).toBeLessThanOrEqual(8);
     expect(await failed.json()).not.toHaveProperty('code');
   });
 
-  it('maps admin RPC permission and missing-student errors without returning a code', async () => {
-    const denied = harness({ userRpc: async (fn) => (fn === 'is_admin' ? { data: true, error: null } : { data: null, error: { code: '42501', message: 'admin required' } }) });
+  it('maps service issue permission and missing-student errors without returning a code', async () => {
+    const denied = harness({ serviceRpc: async () => ({ data: null, error: { code: '42501', message: 'admin required' } }) });
     const r1 = await denied.handler(request({ op: 'issue', student_id: STUDENT }, { auth: 'admin-jwt' }));
     expect(r1.status).toBe(403);
     expect(await r1.json()).not.toHaveProperty('code');
-    const missing = harness({ userRpc: async (fn) => (fn === 'is_admin' ? { data: true, error: null } : { data: null, error: { code: '23503', message: 'student not found' } }) });
+    const missing = harness({ serviceRpc: async () => ({ data: null, error: { code: '23503', message: 'student not found' } }) });
     expect((await missing.handler(request({ op: 'issue', student_id: STUDENT }, { auth: 'admin-jwt' }))).status).toBe(404);
   });
 });

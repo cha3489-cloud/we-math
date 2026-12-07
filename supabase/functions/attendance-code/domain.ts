@@ -1,9 +1,10 @@
 // Attendance-code HMAC boundary. Pure, dependency-injected so it can be tested without Deno or network.
 //
 // Invariants:
-//  * The raw six-digit code exists only in this function's memory (kiosk input / one-time admin reply).
-//  * The database receives only verifier = HMAC-SHA-256(ATTENDANCE_CODE_HMAC_SECRET, domain || code).
-//  * The HMAC secret comes only from the function environment; it is never sent, stored, or logged.
+//  * The raw six-digit code exists in this function's memory and, for admin retrieval, is sent only
+//    to a service_role-only issue RPC after the caller JWT resolves to an active admin.
+//  * The public verification path receives verifier = HMAC-SHA-256(secret, domain || code); the HMAC
+//    secret comes only from the function environment and is never sent, stored, or logged.
 //  * Nothing sensitive (code, verifier, device token, JWT, names, phones) is logged.
 import { isAllowedOrigin, productionOrigin } from '../_shared/origin.ts';
 
@@ -22,6 +23,7 @@ const SECRET_ERROR = 'attendance code secret is not configured';
 type EnvGetter = (name: string) => string | undefined;
 type RpcResult = { data: unknown; error: { code?: string; message?: string } | null };
 type Rpc = (fn: string, args?: Record<string, unknown>) => Promise<RpcResult>;
+type GetUser = () => Promise<{ data: { user: { id: string } | null }; error: unknown | null }>;
 type RandomFill = (array: Uint32Array) => Uint32Array;
 
 export type AttendanceRequest =
@@ -123,7 +125,7 @@ function maskedKioskResult(data: unknown) {
 export interface HandlerDeps {
   env: EnvGetter;
   serviceRpc: Rpc;
-  userClient: (jwt: string) => { rpc: Rpc };
+  userClient: (jwt: string) => { rpc: Rpc; getUser: GetUser };
   random?: RandomFill;
   log?: (...args: unknown[]) => void;
 }
@@ -164,15 +166,22 @@ export function createAttendanceCodeHandler(deps: HandlerDeps) {
     const serviceKey = deps.env('SUPABASE_SERVICE_ROLE_KEY');
     if (serviceKey && jwt === serviceKey) return json({ error: 'forbidden' }, 403, origin);
     const user = deps.userClient(jwt);
+    const { data: identity, error: identityError } = await user.getUser();
+    const actorId = identity?.user?.id;
+    if (identityError || typeof actorId !== 'string' || !UUID_PATTERN.test(actorId)) {
+      return json({ error: 'unauthorized' }, 401, origin);
+    }
     const { data: isAdmin, error: adminError } = await user.rpc('is_admin');
     if (adminError || isAdmin !== true) return json({ error: 'forbidden' }, 403, origin);
 
     for (let attempt = 0; attempt < MAX_ISSUE_ATTEMPTS; attempt += 1) {
       const code = generateAttendanceCode(deps.random);
       const verifier = await attendanceVerifier(secret, code);
-      const { data, error } = await user.rpc('admin_store_attendance_code_verifier', {
+      const { data, error } = await deps.serviceRpc('service_issue_attendance_code', {
+        p_actor_id: actorId.toLowerCase(),
         p_student_id: parsed.studentId,
         p_code_verifier: verifier,
+        p_code: code,
       });
       if (!error) {
         const issueKind = (data as Record<string, unknown> | null)?.issue_kind;

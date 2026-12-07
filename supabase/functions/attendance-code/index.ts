@@ -5,8 +5,8 @@ import { createAttendanceCodeHandler } from './domain.ts';
 // Narrow HTTPS boundary for six-digit attendance codes.
 //  * op "kiosk": public (publishable key only). Computes the HMAC verifier and calls the
 //    service_role-only transition RPC. The raw code never reaches PostgREST or the database.
-//  * op "issue": authenticated admin only (user-scoped client + is_admin). Generates a random code,
-//    stores only its verifier through the admin RPC, and returns the plaintext exactly once.
+//  * op "issue": validates the caller JWT and active-admin state with a user-scoped client, resolves
+//    the canonical user id, then calls the raw-value mutation through the service_role client.
 // ATTENDANCE_CODE_HMAC_SECRET is a function secret (>= 32 chars). It is never stored in the DB.
 const url = Deno.env.get('SUPABASE_URL') ?? '';
 const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -32,6 +32,10 @@ const handler = createAttendanceCodeHandler({
       global: { fetch: boundedFetch, headers: { Authorization: 'Bearer ' + jwt } },
     });
     return {
+      getUser: async () => {
+        const { data, error } = await user.auth.getUser();
+        return { data, error };
+      },
       rpc: async (fn, args) => {
         const { data, error } = await user.rpc(fn, args);
         return { data, error: error ? { code: error.code } : null };
