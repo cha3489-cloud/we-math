@@ -33,21 +33,47 @@ function memoryStorage(initial = {}) {
   };
 }
 
-function setup({ token = TOKEN, readPlan = vi.fn(async () => READY) } = {}) {
-  const dom = new JSDOM(html, { url: 'https://example.test/plan/', pretendToBeVisual: true });
+function setup({ token = TOKEN, readPlan = vi.fn(async () => READY), url = 'https://example.test/plan/' } = {}) {
+  const dom = new JSDOM(html, { url, pretendToBeVisual: true });
   const { document } = dom.window;
+  const replaceState = vi.spyOn(dom.window.history, 'replaceState');
   const storage = memoryStorage(token ? { [PLAN_DEVICE_TOKEN_KEY]: token } : {});
   const timers = [];
   const setIntervalFn = vi.fn((fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; });
   const clearIntervalFn = vi.fn((id) => { if (timers[id - 1]) timers[id - 1].cleared = true; });
   const api = mountPlanDevice(document, { readPlan, storage, setInterval: setIntervalFn, clearInterval: clearIntervalFn });
   const tick = async () => { for (const t of timers.filter((x) => !x.cleared)) t.fn(); await flush(); };
-  return { document, storage, readPlan, timers, tick, api, window: dom.window };
+  return { document, storage, readPlan, timers, tick, api, window: dom.window, replaceState };
 }
 const $ = (d, id) => d.getElementById(id);
 const deferred = () => { let resolveFn; let rejectFn; const promise = new Promise((r, j) => { resolveFn = r; rejectFn = j; }); return { promise, resolve: resolveFn, reject: rejectFn }; };
 
 describe('dedicated learning-plan device page', () => {
+  it('auto-enrolls an exact mixed-case fragment token after removing it from history and before reading the plan', async () => {
+    const mixed = TOKEN.toUpperCase();
+    const readPlan = vi.fn(async () => READY);
+    const { document, storage, window, replaceState } = setup({ token: null, readPlan, url: `https://example.test/plan/#enroll=${mixed}` });
+    await flush();
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/plan/');
+    expect(window.location.hash).toBe('');
+    expect(storage.setItem).toHaveBeenCalledWith(PLAN_DEVICE_TOKEN_KEY, TOKEN);
+    expect(readPlan).toHaveBeenCalledWith(TOKEN);
+    expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(storage.setItem.mock.invocationCallOrder[0]);
+    expect(storage.setItem.mock.invocationCallOrder[0]).toBeLessThan(readPlan.mock.invocationCallOrder[0]);
+    expect($(document, 'planSetup').hidden).toBe(true);
+    expect(document.documentElement.outerHTML).not.toContain(mixed);
+  });
+
+  it('clears an invalid enrollment fragment without storing it or reading the plan', async () => {
+    const { document, storage, readPlan, window, replaceState } = setup({ token: null, url: 'https://example.test/plan/#enroll=not-a-device-token' });
+    await flush();
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/plan/');
+    expect(window.location.hash).toBe('');
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(readPlan).not.toHaveBeenCalled();
+    expect($(document, 'planSetup').hidden).toBe(false);
+  });
+
   it('starts on the setup screen without a stored token and stores only a valid high-entropy token', async () => {
     const { document, storage, readPlan } = setup({ token: null });
     await flush();

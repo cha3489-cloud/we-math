@@ -2,6 +2,7 @@
 // planned exceptions, planned-absence makeup drafts, and learning-plan publication.
 // Every write goes through a narrow admin RPC; remote text is rendered with textContent only.
 import { kstTimeText } from '../kiosk/rules.js';
+import QRCode from 'qrcode';
 import {
   BUCKET_QUEUE, buildOperationsBuckets, createLiveRefresh, createRefreshCoordinator, mergeQueuePage, mutationErrorCopy, REFRESH_FAILED_COPY,
 } from './operations-dashboard.js';
@@ -73,7 +74,19 @@ function kstSlot(value) {
   return `${kst.getUTCMonth() + 1}/${kst.getUTCDate()} ${kstTimeText(value)}`;
 }
 
-export function bindTodayOperations(document, { client, issueAttendanceCode = null, isCurrent = () => true, now = () => new Date() }) {
+export function bindTodayOperations(document, {
+  client,
+  issueAttendanceCode = null,
+  isCurrent = () => true,
+  now = () => new Date(),
+  encodeQr = (value) => QRCode.toDataURL(value, { errorCorrectionLevel: 'M', margin: 2, width: 320 }),
+  copyText = (value) => {
+    const writeText = document.defaultView.navigator.clipboard?.writeText;
+    return typeof writeText === 'function'
+      ? writeText.call(document.defaultView.navigator.clipboard, value)
+      : Promise.reject(new Error('clipboard unavailable'));
+  },
+}) {
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -81,7 +94,7 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const state = { snapshot: null, model: null, filter: null, action: null, trigger: null, busy: false, planStudent: null, plans: [], schedules: [], scheduleEdit: null, deviceAssign: null, deviceTrigger: null, destroyed: false, secretEpoch: 0, taskIntent: 0 };
+  const state = { snapshot: null, model: null, filter: null, action: null, trigger: null, busy: false, planStudent: null, plans: [], schedules: [], scheduleEdit: null, deviceAssign: null, deviceTrigger: null, destroyed: false, secretEpoch: 0, learningSecretEpoch: 0, learningDeviceToken: null, taskIntent: 0 };
   const active = () => !state.destroyed && isCurrent();
   // The reissued six-digit number lives only in #todayOpsSecret. Clearing it (navigation, logout,
   // pagehide, destroy) also retires every in-flight reissue, so a late success or failure can
@@ -89,6 +102,15 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
   function clearSecret() {
     state.secretEpoch += 1;
     byId('todayOpsSecret').textContent = '';
+  }
+  function clearLearningDeviceSecret() {
+    state.learningSecretEpoch += 1;
+    state.learningDeviceToken = null;
+    byId('todayOpsLearningDeviceToken').textContent = '';
+    byId('todayOpsLearningDeviceCopy').hidden = true;
+    const qr = byId('todayOpsLearningDeviceQr');
+    qr.removeAttribute('src');
+    qr.hidden = true;
   }
 
   async function load() {
@@ -619,7 +641,7 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
   byId('todayOpsSetup').addEventListener('toggle', async () => {
     if (!byId('todayOpsSetup').open) {
       // The one-time learning-plan device token never outlives the setup panel.
-      byId('todayOpsLearningDeviceToken').textContent = '';
+      clearLearningDeviceSecret();
       return;
     }
     loadTemplates();
@@ -655,15 +677,46 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
   byId('todayOpsLearningDeviceForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const name = byId('todayOpsLearningDeviceName').value.trim();
-    if (!name) { byId('todayOpsResult').textContent = '기기 이름을 입력해 주세요.'; return; }
-    byId('todayOpsLearningDeviceToken').textContent = '';
-    await mutate('admin_register_learning_plan_device', { p_device_name: name }, '학습계획 태블릿을 등록했습니다. 등록 코드는 지금 한 번만 표시됩니다.', (token) => {
+    const output = byId('todayOpsLearningDeviceToken');
+    if (!name) {
+      output.textContent = '기기 이름을 입력해 주세요.';
+      byId('todayOpsResult').textContent = '기기 이름을 입력해 주세요.';
+      return;
+    }
+    clearLearningDeviceSecret();
+    const taskIntent = state.taskIntent;
+    const secretEpoch = state.learningSecretEpoch;
+    const current = () => active() && state.taskIntent === taskIntent
+      && state.learningSecretEpoch === secretEpoch;
+    output.textContent = '등록 코드를 발급하는 중입니다.';
+    const registered = await mutate('admin_register_learning_plan_device', { p_device_name: name }, '학습계획 태블릿을 등록했습니다. 등록 코드는 지금 한 번만 표시됩니다.', (token) => {
+      if (!current()) return;
       if (typeof token === 'string' && DEVICE_TOKEN_PATTERN.test(token)) {
-        byId('todayOpsLearningDeviceToken').textContent = `등록 코드(한 번만 표시): ${token} · 학습계획 태블릿에서 /plan/ 화면을 열어 붙여 넣으세요. 이 패널을 닫으면 다시 볼 수 없습니다.`;
+        state.learningDeviceToken = token;
+        output.textContent = `등록 코드(한 번만 표시): ${token} · 학습계획 태블릿에서 /plan/ 화면을 열어 붙여 넣으세요. 이 패널을 닫으면 다시 볼 수 없습니다.`;
+        byId('todayOpsLearningDeviceCopy').hidden = false;
+        const enrollmentUrl = new URL('/plan/', document.defaultView.location.origin);
+        enrollmentUrl.hash = `enroll=${token}`;
+        void encodeQr(enrollmentUrl.href).then((dataUrl) => {
+          if (!current() || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return;
+          const qr = byId('todayOpsLearningDeviceQr');
+          qr.src = dataUrl;
+          qr.hidden = false;
+        }).catch(() => {});
       }
       byId('todayOpsLearningDeviceName').value = '';
       loadDevices();
     });
+    if (!current()) return;
+    if (!registered) {
+      output.textContent = '등록 코드 발급에 실패했습니다. 관리자 권한과 연결 상태를 확인해 주세요.';
+    } else if (output.textContent === '등록 코드를 발급하는 중입니다.') {
+      output.textContent = '등록 코드 응답을 확인할 수 없습니다. 다시 시도해 주세요.';
+    }
+  });
+  byId('todayOpsLearningDeviceCopy').addEventListener('click', () => {
+    const token = state.learningDeviceToken;
+    if (typeof token === 'string' && DEVICE_TOKEN_PATTERN.test(token)) void copyText(token).catch(() => {});
   });
 
   // ── recurring timetable (RPC only) ───────────────────────────────────────
@@ -752,7 +805,7 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
     state.taskIntent += 1;
     clearSecret();
     byId('todayOpsDeviceToken').textContent = '';
-    byId('todayOpsLearningDeviceToken').textContent = '';
+    clearLearningDeviceSecret();
     byId('todayOpsSetup').open = false;
     byId('todayOpsSchedules').open = false;
     byId('todayOpsActionForm').hidden = true;

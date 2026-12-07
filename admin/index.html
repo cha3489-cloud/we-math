@@ -119,10 +119,12 @@
           <button type=submit>등록 코드 발급</button>
           <output id=todayOpsDeviceToken class=today-ops-secret></output></form>
         <form id=todayOpsLearningDeviceForm novalidate><h4>학습계획 태블릿 등록</h4>
-          <p class=meta>학원 전용 태블릿만 등록하세요. 발급된 코드는 한 번만 표시되며, 그 태블릿에서 /plan/ 화면을 열어 붙여 넣습니다. 학생 계정이 있는 학생은 기존처럼 전화번호+PIN으로 로그인합니다.</p>
+          <p class=meta>학원 소유의 대상 태블릿만 등록하고 QR도 그 기기로만 스캔하세요. 발급된 코드는 한 번만 표시되며, QR을 쓸 수 없으면 그 태블릿의 /plan/ 화면에 직접 붙여 넣습니다. 학생 계정이 있는 학생은 기존처럼 전화번호+PIN으로 로그인합니다.</p>
           <label>기기 이름<input id=todayOpsLearningDeviceName maxlength=60 required></label>
           <button type=submit>등록 코드 발급</button>
-          <output id=todayOpsLearningDeviceToken class=today-ops-secret></output></form>
+          <output id=todayOpsLearningDeviceToken class=today-ops-secret></output>
+          <button id=todayOpsLearningDeviceCopy type=button class="secondary small" hidden>등록 코드 복사</button>
+          <img id=todayOpsLearningDeviceQr hidden alt="학습계획 태블릿 등록 QR 코드"></form>
         <section aria-labelledby=todayOpsDeviceListTitle><h4 id=todayOpsDeviceListTitle>등록된 기기</h4><ul id=todayOpsDeviceList class=today-ops-plan-items></ul><p id=todayOpsDeviceListEmpty class=meta hidden>등록된 기기가 없습니다.</p></section>
         <section aria-labelledby=todayOpsTemplatesTitle><h4 id=todayOpsTemplatesTitle>학부모 알림 템플릿 승인</h4><p class=meta>승인한 템플릿만 자동 발송 대기열에 들어갑니다. 실제 카카오 발송은 아직 연결되지 않았으며 테스트(dry-run)로만 처리됩니다.</p><ul id=todayOpsTemplates class=today-ops-plan-items></ul></section>
       </details>
