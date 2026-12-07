@@ -623,11 +623,12 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
     }
     loadTemplates();
     loadDevices();
-    const { data, error } = await client.from('class_groups').select('id,name').eq('is_active', true).order('name');
+    const { data, error } = await client.from('students').select('id,name,grade,status').order('name');
     if (error) { byId('todayOpsResult').textContent = error.message; return; }
-    byId('todayOpsSessionGroup').replaceChildren(...(Array.isArray(data) ? data : []).map((group) => {
-      const option = el('option', '', group.name);
-      option.value = group.id;
+    const students = (Array.isArray(data) ? data : []).filter((student) => ['active', 'returning'].includes(student.status));
+    byId('todayOpsSessionStudent').replaceChildren(...students.map((student) => {
+      const option = el('option', '', `${student.name}${student.grade ? ` · ${student.grade}` : ''}`);
+      option.value = student.id;
       return option;
     }));
   });
@@ -635,9 +636,11 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
     event.preventDefault();
     const start = parseKstInput(byId('todayOpsSessionStart').value);
     const end = parseKstInput(byId('todayOpsSessionEnd').value);
-    const group = byId('todayOpsSessionGroup').value;
-    if (!group || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) { byId('todayOpsResult').textContent = '반·시작·종료 시각을 확인해 주세요.'; return; }
-    await mutate('admin_create_class_session', { p_class_group_id: group, p_starts_at: start.toISOString(), p_ends_at: end.toISOString(), p_capacity: Number(byId('todayOpsSessionCapacity').value) || 8 }, '수업 회차와 재원생 출결 예정을 만들었습니다.');
+    const studentSelect = byId('todayOpsSessionStudent');
+    const student = studentSelect.value;
+    if (!student || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) { byId('todayOpsResult').textContent = '학생·시작·종료 시각을 확인해 주세요.'; return; }
+    const studentName = studentSelect.selectedOptions[0]?.textContent?.split(' · ')[0] || '선택한';
+    await mutate('admin_create_individual_class_session', { p_student_id: student, p_starts_at: start.toISOString(), p_ends_at: end.toISOString() }, `${studentName} 학생의 수업 회차와 출결 예정을 만들었습니다.`);
   });
   byId('todayOpsDeviceForm').addEventListener('submit', async (event) => {
     event.preventDefault();
