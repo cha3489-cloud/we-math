@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { selectProvider, dispatchClaims, classifyProviderError, dispatchResponse, RECORD_FAILURE_LOG } from '../supabase/functions/parent-message-dispatch/domain.ts';
+import { selectProvider, dispatchClaims, dispatchResponse, RECORD_FAILURE_LOG, MANUAL_RECONCILE_LOG } from '../supabase/functions/parent-message-dispatch/domain.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const NONCE = 'a'.repeat(64);
@@ -24,23 +24,38 @@ describe('parent message dispatch boundary', () => {
     await dispatchClaims([claim(1)], provider, async (result) => { recorded.push(result); });
     expect(recorded).toEqual([{ message_id: 'm1', attempt_no: 1, claim_nonce: NONCE, outcome: 'sent', result_code: 'dry_run', provider_request_id: 'dry-run:k1', dry_run: true }]);
 
-    const failing = { name: 'kakao_alimtalk', dryRun: false, send: async () => { throw Object.assign(new Error('invalid template'), { status: 400, code: 'TEMPLATE_REJECTED' }); } };
-    const transient = { name: 'kakao_alimtalk', dryRun: false, send: async () => { throw Object.assign(new Error('timeout'), { status: 503 }); } };
+    const failing = { name: 'kakao_alimtalk', dryRun: false, send: async () => ({ kind: 'rejected', resultCode: 'http_400' }) };
+    const transient = { name: 'kakao_alimtalk', dryRun: false, send: async () => ({ kind: 'retryable', resultCode: 'http_429' }) };
     const out = [];
     await dispatchClaims([claim(2)], failing, async (r) => out.push(r));
     await dispatchClaims([claim(3)], transient, async (r) => out.push(r));
-    expect(out.map((r) => [r.message_id, r.outcome, r.result_code])).toEqual([['m2', 'failed', 'TEMPLATE_REJECTED'], ['m3', 'retryable', 'http_503']]);
+    expect(out.map((r) => [r.message_id, r.outcome, r.result_code])).toEqual([['m2', 'failed', 'http_400'], ['m3', 'retryable', 'http_429']]);
   });
 
-  it('sends the stable idempotency key to the provider and never the claim nonce, across retries', async () => {
+  // Regression: the provider has no verified idempotency key, so a lost result must never be
+  // "safely retried". Ambiguous outcomes become manual reconciliation; nothing is re-sent.
+  it('never auto-retries an ambiguous provider outcome and never records the error text', async () => {
     const requests = [];
-    const provider = { name: 'kakao_alimtalk', dryRun: false, send: async (req) => { requests.push(req); return { requestId: 'r', resultCode: 'ok' }; } };
-    await dispatchClaims([claim(7, 1)], provider, async () => { throw new Error('db down'); }, () => {});
-    await dispatchClaims([{ ...claim(7, 2), claim_nonce: 'b'.repeat(64) }], provider, async () => {});
-    expect(requests.map((r) => r.idempotencyKey)).toEqual(['k7', 'k7']);
-    expect(JSON.stringify(requests)).not.toContain(NONCE);
-    expect(JSON.stringify(requests)).not.toContain('b'.repeat(64));
-    expect(Object.keys(requests[0]).sort()).toEqual(['body', 'idempotencyKey', 'recipientPhone', 'templateCode', 'templateVersion']);
+    const provider = { name: 'kakao_alimtalk', dryRun: false, send: async (req) => { requests.push(req); throw new Error('socket hang up 010-0000-0000'); } };
+    const out = [];
+    const summary = await dispatchClaims([claim(7, 1)], provider, async (r) => { out.push(r); });
+    expect(requests).toHaveLength(1);
+    expect(out).toEqual([{ message_id: 'm7', attempt_no: 1, claim_nonce: NONCE, outcome: 'unknown', result_code: 'provider_exception', provider_request_id: null, dry_run: false }]);
+    expect(summary).toMatchObject({ claimed: 1, sent: 0, retryable: 0, manual_reconcile: 1 });
+    expect(JSON.stringify(out)).not.toContain('010-0000-0000');
+  });
+
+  it('marks an accepted send whose result could not be recorded for manual reconciliation instead of retrying', async () => {
+    const sends = [];
+    const provider = { name: 'kakao_alimtalk', dryRun: false, send: async (req) => { sends.push(req); return { kind: 'accepted', providerMessageId: 'PM1', resultCode: 'accepted' }; } };
+    const records = [];
+    const logs = [];
+    const summary = await dispatchClaims([claim(8)], provider, async (r) => { records.push(r); if (r.outcome === 'sent') throw new Error('db down'); }, (...a) => logs.push(a));
+    expect(sends).toHaveLength(1);
+    expect(records.map((r) => [r.outcome, r.result_code, r.provider_request_id])).toEqual([['sent', 'accepted', 'PM1'], ['unknown', 'record_failed_after_send', 'PM1']]);
+    expect(summary).toMatchObject({ sent: 0, unrecorded: 1, manual_reconcile: 1 });
+    expect(logs).toEqual([[RECORD_FAILURE_LOG], [MANUAL_RECONCILE_LOG]]);
+    expect(dispatchResponse(summary).status).toBe(502);
   });
 
   it('does not report success when provider acceptance could not be recorded, logging only a fixed line', async () => {
@@ -58,23 +73,19 @@ describe('parent message dispatch boundary', () => {
     expect(dispatchResponse({ ...summary, unrecorded: 0 }).status).toBe(200);
   });
 
-  it('classifies provider errors without leaking recipient details', () => {
-    expect(classifyProviderError(Object.assign(new Error('010-0000-0000 rejected'), { status: 400 }))).toEqual({ outcome: 'failed', result_code: 'http_400' });
-    expect(classifyProviderError(new Error('network down'))).toEqual({ outcome: 'retryable', result_code: 'network_error' });
-  });
-
   it('keeps provider credentials server-side and authorizes only admins or the service scheduler', () => {
-    const source = readFileSync(resolve(root, 'supabase/functions/parent-message-dispatch/index.ts'), 'utf8');
+    const source = ['index.ts', 'domain.ts'].map((f) => readFileSync(resolve(root, 'supabase/functions/parent-message-dispatch', f), 'utf8')).join('\n');
     expect(source).toContain("Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')");
     expect(source).toContain("rpc('is_admin')");
     expect(source).toContain("rpc('service_claim_parent_messages'");
+    expect(source).toContain("rpc('service_claim_solapi_daily_reports'");
     expect(source).toContain("rpc('service_record_delivery_result'");
     expect(source).toContain('p_claim_nonce: result.claim_nonce');
     expect(source).toContain('dispatchResponse(');
     expect(source).not.toMatch(/console\.(error|log)\([^)]*(message_id|claim_nonce|recipient)/);
     expect(source).not.toMatch(/sms|lms/i);
     for (const file of ['src/portal/admin.js', 'src/kiosk/main.js', 'src/makeup/main.js']) {
-      expect(readFileSync(resolve(root, file), 'utf8')).not.toMatch(/SERVICE_ROLE|service_role|KAKAO_/);
+      expect(readFileSync(resolve(root, file), 'utf8')).not.toMatch(/SERVICE_ROLE|service_role|KAKAO_|SOLAPI|solapi/);
     }
   });
 });
