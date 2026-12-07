@@ -41,6 +41,15 @@ export function mountPlanDevice(document, {
 }) {
   const byId = (id) => document.getElementById(id);
   const state = { seq: 0, timer: null, hasPlan: false };
+  const view = document.defaultView;
+  const fragment = view?.location?.hash || '';
+  if (fragment) {
+    const enrollment = /^#enroll=([0-9a-f]{64})$/i.exec(fragment);
+    // Clear every fragment before storage access, polling, or RPC so the one-time secret cannot
+    // remain visible in the address bar/history or leak through a later navigation.
+    view.history.replaceState(null, '', `${view.location.pathname}${view.location.search}`);
+    if (enrollment) storage.setItem(PLAN_DEVICE_TOKEN_KEY, enrollment[1].toLowerCase());
+  }
 
   function token() {
     const value = storage.getItem(PLAN_DEVICE_TOKEN_KEY);

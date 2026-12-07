@@ -10,6 +10,7 @@ const NOW = new Date('2099-11-16T07:30:00.000Z');
 const TOKEN = 'b2'.repeat(32);
 // Every mocked RPC resolves in microtasks; two macrotask turns drain mutate → refresh → reload chains.
 const flush = async () => { await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0)); };
+const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 
 const base = { grade: '중2', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', open_followups: [], exception: null, plan_status: 'published', messages: [] };
 const snapshot = () => ({
@@ -31,8 +32,12 @@ const devices = () => ([
   { id: 'd3', device_name: '학습 3', device_kind: 'learning_plan', status: 'revoked', last_seen_at: null, assignment: null },
 ]);
 
-function setup({ rpc = {} } = {}) {
-  const dom = new JSDOM(adminHtml, { pretendToBeVisual: true });
+function setup({
+  rpc = {},
+  encodeQr = vi.fn(async () => 'data:image/png;base64,local-qr'),
+  copyText = vi.fn(async () => {}),
+} = {}) {
+  const dom = new JSDOM(adminHtml, { url: 'https://sequence-math.example/admin/', pretendToBeVisual: true });
   const { document } = dom.window;
   const calls = [];
   const responses = {
@@ -52,8 +57,8 @@ function setup({ rpc = {} } = {}) {
       return builder;
     }),
   };
-  const ops = bindTodayOperations(document, { client, isCurrent: () => true, now: () => NOW });
-  return { document, calls, ops, window: dom.window };
+  const ops = bindTodayOperations(document, { client, isCurrent: () => true, now: () => NOW, encodeQr, copyText });
+  return { document, calls, ops, window: dom.window, encodeQr, copyText };
 }
 const $ = (d, id) => d.getElementById(id);
 const card = (d, name) => [...d.querySelectorAll('#todayOpsList article')].find((a) => a.querySelector('h4').textContent === name);
@@ -137,8 +142,29 @@ describe('admin device management', () => {
     expect(document.querySelector('#todayOpsDeviceList').textContent).not.toMatch(/token|hash/i);
   });
 
-  it('registers a learning-plan device and shows its one-time token only in the setup output until the panel closes', async () => {
-    const { document, calls } = setup({ rpc: { admin_register_learning_plan_device: { data: TOKEN, error: null } } });
+  it('shows the required device-name error beside the registration button', async () => {
+    const { document, calls } = setup();
+    await flush();
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('기기 이름을 입력해 주세요.');
+    expect(calls.some((call) => call[0] === 'admin_register_learning_plan_device')).toBe(false);
+  });
+
+  it('shows immediate local progress and a local error when learning-device registration fails', async () => {
+    let resolveRegistration;
+    const pending = new Promise((resolve) => { resolveRegistration = resolve; });
+    const { document } = setup({ rpc: { admin_register_learning_plan_device: () => pending } });
+    await flush();
+    $(document, 'todayOpsLearningDeviceName').value = '학습 4';
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('등록 코드를 발급하는 중입니다.');
+    resolveRegistration({ data: null, error: { code: '42501', message: 'admin required' } });
+    await flush();
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('등록 코드 발급에 실패했습니다. 관리자 권한과 연결 상태를 확인해 주세요.');
+  });
+
+  it('registers a learning-plan device and renders its one-time token and fragment QR only in the dedicated setup output', async () => {
+    const { document, calls, encodeQr } = setup({ rpc: { admin_register_learning_plan_device: { data: TOKEN, error: null } } });
     await flush();
     $(document, 'todayOpsSetup').open = true;
     $(document, 'todayOpsSetup').dispatchEvent(new document.defaultView.Event('toggle'));
@@ -149,11 +175,92 @@ describe('admin device management', () => {
     expect(calls.find((c) => c[0] === 'admin_register_learning_plan_device')[1]).toEqual({ p_device_name: '학습 4' });
     expect($(document, 'todayOpsLearningDeviceToken').textContent).toContain(TOKEN);
     expect($(document, 'todayOpsLearningDeviceToken').textContent).toContain('/plan/');
+    expect(encodeQr).toHaveBeenCalledWith(`https://sequence-math.example/plan/#enroll=${TOKEN}`);
+    expect($(document, 'todayOpsLearningDeviceQr').src).toBe('data:image/png;base64,local-qr');
+    expect($(document, 'todayOpsLearningDeviceQr').hidden).toBe(false);
+    expect($(document, 'todayOpsLearningDeviceQr').alt).not.toContain(TOKEN);
     expect($(document, 'todayOpsResult').textContent).not.toContain(TOKEN);
     expect(document.body.textContent.split(TOKEN)).toHaveLength(2); // exactly one place
     $(document, 'todayOpsSetup').open = false;
     $(document, 'todayOpsSetup').dispatchEvent(new document.defaultView.Event('toggle'));
     expect(document.body.textContent).not.toContain(TOKEN);
+  });
+
+  it('clears the one-time token and QR synchronously when setup closes or the task is left', async () => {
+    const { document, ops } = setup({ rpc: { admin_register_learning_plan_device: { data: TOKEN, error: null } } });
+    await flush();
+    $(document, 'todayOpsSetup').open = true;
+    $(document, 'todayOpsLearningDeviceName').value = '학습 4';
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    await flush();
+    expect($(document, 'todayOpsLearningDeviceQr').hasAttribute('src')).toBe(true);
+    $(document, 'todayOpsSetup').open = false;
+    $(document, 'todayOpsSetup').dispatchEvent(new document.defaultView.Event('toggle'));
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('');
+    expect($(document, 'todayOpsLearningDeviceQr').hasAttribute('src')).toBe(false);
+    expect($(document, 'todayOpsLearningDeviceQr').hidden).toBe(true);
+
+    $(document, 'todayOpsSetup').open = true;
+    $(document, 'todayOpsLearningDeviceName').value = '학습 5';
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    await flush();
+    ops.leaveTask();
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('');
+    expect($(document, 'todayOpsLearningDeviceQr').hasAttribute('src')).toBe(false);
+    expect($(document, 'todayOpsLearningDeviceQr').hidden).toBe(true);
+  });
+
+  it('never publishes a deferred QR result after task exit', async () => {
+    const qr = deferred();
+    const { document, ops } = setup({
+      rpc: { admin_register_learning_plan_device: { data: TOKEN, error: null } },
+      encodeQr: vi.fn(() => qr.promise),
+    });
+    await flush();
+    $(document, 'todayOpsSetup').open = true;
+    $(document, 'todayOpsLearningDeviceName').value = '학습 4';
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    await flush();
+    ops.leaveTask();
+    qr.resolve('data:image/png;base64,late-secret-qr');
+    await flush();
+    expect($(document, 'todayOpsLearningDeviceQr').hasAttribute('src')).toBe(false);
+    expect($(document, 'todayOpsLearningDeviceQr').hidden).toBe(true);
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('');
+  });
+
+  it('does not repopulate a one-time token when registration finishes after setup closes', async () => {
+    const registration = deferred();
+    const { document, encodeQr } = setup({ rpc: { admin_register_learning_plan_device: () => registration.promise } });
+    await flush();
+    $(document, 'todayOpsSetup').open = true;
+    $(document, 'todayOpsLearningDeviceName').value = '학습 4';
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    $(document, 'todayOpsSetup').open = false;
+    $(document, 'todayOpsSetup').dispatchEvent(new document.defaultView.Event('toggle'));
+    registration.resolve({ data: TOKEN, error: null });
+    await flush();
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('');
+    expect($(document, 'todayOpsLearningDeviceQr').hasAttribute('src')).toBe(false);
+    expect($(document, 'todayOpsLearningDeviceCopy').hidden).toBe(true);
+    expect(encodeQr).not.toHaveBeenCalled();
+  });
+
+  it('keeps manual setup as a fallback and copies only the current local one-time token', async () => {
+    const { document, copyText } = setup({ rpc: { admin_register_learning_plan_device: { data: TOKEN, error: null } } });
+    await flush();
+    $(document, 'todayOpsSetup').open = true;
+    $(document, 'todayOpsLearningDeviceName').value = '학습 4';
+    $(document, 'todayOpsLearningDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    await flush();
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toContain('붙여 넣으세요');
+    expect($(document, 'todayOpsLearningDeviceCopy').hidden).toBe(false);
+    $(document, 'todayOpsLearningDeviceCopy').click();
+    await flush();
+    expect(copyText).toHaveBeenCalledWith(TOKEN);
+    $(document, 'todayOpsSetup').open = false;
+    $(document, 'todayOpsSetup').dispatchEvent(new document.defaultView.Event('toggle'));
+    expect($(document, 'todayOpsLearningDeviceCopy').hidden).toBe(true);
   });
 
   it('revokes a learning-plan device through its kind-specific RPC', async () => {

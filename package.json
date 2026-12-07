@@ -19,6 +19,7 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.110.2"
+    "@supabase/supabase-js": "^2.110.2",
+    "qrcode": "^1.5.4"
   }
 }
