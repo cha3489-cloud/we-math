@@ -138,7 +138,8 @@ function updateTodayFlow() {
 }
 async function switchTab(tab, target = '') {
   studentRegistry.clearSecret();
-  todayOperations?.clearSecret();
+  todayOperations?.leaveTask();
+  sessionPilotAdmin?.invalidate();
   const navigation = adminNavigationGate.begin();
   sessionPilotGeneration += 1;
   const dashboard = tab === 'dashboard';
@@ -167,6 +168,25 @@ async function switchTab(tab, target = '') {
   }
   return navigation;
 }
+function exitDashboardTask() {
+  studentRegistry.clearSecret();
+  todayOperations?.leaveTask();
+  sessionPilotAdmin?.invalidate();
+  adminNavigationGate.begin();
+  sessionPilotGeneration += 1;
+}
+function enterDashboardTask(panelId) {
+  const navigation = adminNavigationGate.begin();
+  sessionPilotGeneration += 1;
+  const refresh = panelId === 'todayOpsSection'
+    ? refreshTodayOperations(navigation)
+    : panelId === 'sessionPilotSection'
+      ? refreshSessionPilot(navigation)
+      : Promise.resolve();
+  Promise.resolve(refresh).catch((error) => {
+    if (adminNavigationGate.isLatest(navigation)) showError(byId('adminError'), error.message);
+  });
+}
 bindAdminShell(document, (view, target) => {
   switchTab(view, target).then((navigation) => {
     if (!adminNavigationGate.isLatest(navigation)) return;
@@ -185,7 +205,7 @@ bindAdminShell(document, (view, target) => {
       byId('studentStatusSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }).catch((error) => showError(byId('adminError'), error.message));
-});
+}, { onTaskEnter: enterDashboardTask, onTaskExit: exitDashboardTask });
 byId('adminStudentSearchForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   userSearchQuery = byId('adminStudentSearch').value.trim();
@@ -1760,7 +1780,7 @@ function teardownTodayOperations() { todayOperations?.destroy(); sessionPilotAdm
 // One-time attendance numbers never survive navigation, logout or any pagehide (bfcache included).
 function clearAttendanceSecrets() {
   studentRegistry.clearSecret();
-  todayOperations?.clearSecret();
+  todayOperations?.leaveTask();
 }
 window.addEventListener('pagehide', (event) => {
   clearAttendanceSecrets();

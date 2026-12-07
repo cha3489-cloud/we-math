@@ -30,7 +30,7 @@ const scheduleList = () => ({
   ] }],
 });
 
-function setup({ rpc = {} } = {}) {
+function setup({ rpc = {}, issueAttendanceCode } = {}) {
   const dom = new JSDOM(adminHtml, { pretendToBeVisual: true });
   const { document } = dom.window;
   const calls = [];
@@ -60,7 +60,7 @@ function setup({ rpc = {} } = {}) {
     }),
     removeChannel: vi.fn(async () => 'ok'),
   };
-  const ops = bindTodayOperations(document, { client, isCurrent: () => true, now: () => NOW });
+  const ops = bindTodayOperations(document, { client, isCurrent: () => true, now: () => NOW, issueAttendanceCode });
   return { document, client, calls, ops, fromTables, channels, responses };
 }
 const $ = (d, id) => d.getElementById(id);
@@ -101,7 +101,38 @@ describe('today operations realtime + polling wiring', () => {
 
   it('wires cleanup into the admin lifecycle', () => {
     expect(adminJs).toMatch(/todayOperations\?\.destroy\(\)/);
+    expect(adminJs).toMatch(/todayOperations\?\.leaveTask\(\)/);
+    expect(adminJs).toMatch(/onTaskExit/);
     expect(kioskOpsJs).not.toMatch(/student_attendance_codes|academy_devices/);
+  });
+
+  it('clears every one-time secret and retires a pending issuance when the task exits', async () => {
+    let resolveRegistration;
+    const pendingRegistration = new Promise((resolve) => { resolveRegistration = resolve; });
+    const { document, ops } = setup({ rpc: {
+      admin_register_kiosk_device: () => pendingRegistration,
+    } });
+    await ops.ready;
+    await flush();
+
+    $(document, 'todayOpsSetup').open = true;
+    $(document, 'todayOpsSecret').textContent = '학생 새 출석번호: 123456';
+    $(document, 'todayOpsDeviceName').value = '입구폰';
+    $(document, 'todayOpsDeviceForm').dispatchEvent(new document.defaultView.Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    $(document, 'todayOpsLearningDeviceToken').textContent = '학습기기 일회용 코드';
+
+    ops.leaveTask();
+    expect($(document, 'todayOpsSecret').textContent).toBe('');
+    expect($(document, 'todayOpsDeviceToken').textContent).toBe('');
+    expect($(document, 'todayOpsLearningDeviceToken').textContent).toBe('');
+    expect($(document, 'todayOpsSetup').open).toBe(false);
+
+    resolveRegistration({ data: 'late-one-time-token', error: null });
+    await flush();
+    expect($(document, 'todayOpsDeviceToken').textContent).toBe('');
+    expect($(document, 'todayOpsResult').textContent).toBe('');
+    ops.destroy();
   });
 });
 

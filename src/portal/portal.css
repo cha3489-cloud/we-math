@@ -475,3 +475,15 @@ body.admin-authenticated::before,body.admin-authenticated::after{display:none}
 .daily-report-share-fallback{display:grid;gap:4px;font-weight:700}
 .daily-report-share-fallback input{box-sizing:border-box;width:100%;max-width:100%;min-height:44px;font:inherit}
 @media (max-width: 640px){.daily-report-share button{width:100%}}
+
+/* Admin today task mode: one task home, one active panel at a time. */
+.admin-task-home,.admin-task-panel{width:100%;max-width:760px;margin-inline:auto;min-width:0;box-sizing:border-box}
+.admin-task-home[hidden],.admin-task-panel[hidden]{display:none}
+.admin-task-home-title{margin:0 0 14px;font-size:1.15rem}
+.admin-task-list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.admin-task-choice{display:grid;gap:4px;width:100%;min-width:0;min-height:44px;padding:18px 20px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.admin-task-choice strong{font-size:1.05rem}
+.admin-task-choice small{font-weight:400;opacity:.8}
+.admin-task-back{display:inline-flex;align-items:center;min-height:44px;max-width:100%;margin-bottom:14px;white-space:normal}
+.admin-task-panel .action-heading>button{white-space:nowrap;flex-shrink:0}
+#sessionPilotSettings .session-pilot-toggle{margin-top:10px}

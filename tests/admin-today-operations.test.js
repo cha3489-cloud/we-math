@@ -280,8 +280,8 @@ describe('admin today operations', () => {
 
     it('wires admin navigation, logout and every pagehide to clear both attendance secrets before any await', () => {
       const adminJs = readFileSync(resolve(root, 'src/portal/admin.js'), 'utf8');
-      expect(adminJs).toMatch(/async function switchTab\([^)]*\) \{\s*studentRegistry[.]clearSecret\(\);\s*todayOperations\?[.]clearSecret\(\);\s*const navigation = adminNavigationGate[.]begin\(\);/);
-      expect(adminJs).toMatch(/function clearAttendanceSecrets\(\) \{\s*studentRegistry[.]clearSecret\(\);\s*todayOperations\?[.]clearSecret\(\);\s*\}/);
+      expect(adminJs).toMatch(/async function switchTab\([^)]*\) \{\s*studentRegistry[.]clearSecret\(\);\s*todayOperations\?[.]leaveTask\(\);\s*sessionPilotAdmin\?[.]invalidate\(\);\s*const navigation = adminNavigationGate[.]begin\(\);/);
+      expect(adminJs).toMatch(/function clearAttendanceSecrets\(\) \{\s*studentRegistry[.]clearSecret\(\);\s*todayOperations\?[.]leaveTask\(\);\s*\}/);
       expect(adminJs).toMatch(/window[.]addEventListener\('pagehide', \(event\) => \{\s*clearAttendanceSecrets\(\);/);
       expect(adminJs).toMatch(/byId\('logout'\)[.]addEventListener\('click', async \(\) => \{\s*clearAttendanceSecrets\(\);\s*teardownTodayOperations\(\);/);
     });
