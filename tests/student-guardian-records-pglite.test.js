@@ -267,7 +267,7 @@ describe('share catalog and privileges', () => {
       has_table_privilege('public', 'private.daily_report_shares', 'select,insert,update,delete') pub`);
     expect(t).toEqual({ a: false, u: false, s: false, pub: false });
     const cols = (await all(`select column_name from information_schema.columns where table_schema='private' and table_name='daily_report_shares' order by ordinal_position`)).map((c) => c.column_name);
-    expect(cols).toEqual(['id', 'message_id', 'revision', 'body_hash', 'token_hash', 'expires_at', 'revoked_at', 'use_count', 'first_used_at', 'last_used_at', 'created_by', 'created_at']);
+    expect(cols).toEqual(['id', 'message_id', 'revision', 'body_hash', 'token_hash', 'expires_at', 'revoked_at', 'use_count', 'first_used_at', 'last_used_at', 'created_by', 'created_at', 'issued_via']);
 
     const RPC = {
       'admin_issue_daily_report_share(uuid,integer,text,timestamp with time zone)': { a: false, u: true },

@@ -432,3 +432,8 @@ verify_jwt = false
 
 [functions.parent-message-dispatch]
 verify_jwt = false
+
+# SOLAPI delivery reports: authenticated by the X-Solapi-Signature HMAC over the raw body only.
+# Disabled (503) until the SOLAPI_WEBHOOK_SECRET function secret exists.
+[functions.solapi-webhook]
+verify_jwt = false

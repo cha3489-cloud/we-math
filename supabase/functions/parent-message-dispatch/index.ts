@@ -1,9 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { isAllowedOrigin, productionOrigin } from '../_shared/origin.ts';
-import { dispatchClaims, dispatchResponse, selectProvider, type Claim } from './domain.ts';
+import { runDispatch } from './domain.ts';
 
 // Runs the parent-message outbox. Callable by an authenticated admin (manual "발송 처리")
-// or by a scheduler presenting the service role key. Provider defaults to dry-run.
+// or by a scheduler presenting the service role key. Provider defaults to dry-run; the live
+// SOLAPI provider is enabled only when every server-side gate in loadSolapiConfig passes.
 const url = Deno.env.get('SUPABASE_URL')!;
 const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -27,30 +28,17 @@ Deno.serve(async (request) => {
     if (error || isAdmin !== true) return json({ error: 'forbidden' }, 403, origin);
   }
 
-  let provider;
-  try {
-    provider = selectProvider({ PARENT_MESSAGE_PROVIDER: Deno.env.get('PARENT_MESSAGE_PROVIDER') });
-  } catch (error) {
-    return json({ error: error instanceof Error ? error.message : 'provider unavailable' }, 503, origin);
-  }
-
   const service = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { data: claims, error: claimError } = await service.rpc('service_claim_parent_messages', { p_provider: provider.name, p_limit: 20 });
-  if (claimError) return json({ error: 'claim failed' }, 500, origin);
-
-  const summary = await dispatchClaims((claims ?? []) as Claim[], provider, async (result) => {
-    const { error } = await service.rpc('service_record_delivery_result', {
-      p_message_id: result.message_id,
-      p_attempt_no: result.attempt_no,
-      p_claim_nonce: result.claim_nonce,
-      p_outcome: result.outcome,
-      p_result_code: result.result_code,
-      p_provider_request_id: result.provider_request_id,
-      p_dry_run: result.dry_run,
-    });
-    // dispatchClaims logs a fixed line; never log the error text, ids, or the nonce here.
-    if (error) throw new Error('record failed');
+  const result = await runDispatch({
+    // Server-side secrets only. Values are never logged or returned.
+    env: Deno.env.toObject(),
+    rpc: async (name, args) => {
+      const { data, error } = await service.rpc(name, args);
+      return { data, error };
+    },
+    fetch: (input, init) => fetch(input, init),
+    now: () => Date.now(),
+    randomBytes: (length) => crypto.getRandomValues(new Uint8Array(length)),
   });
-  const response = dispatchResponse(summary);
-  return json(response.body, response.status, origin);
+  return json(result.body, result.status, origin);
 });
