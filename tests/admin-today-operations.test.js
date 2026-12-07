@@ -20,7 +20,7 @@ const snapshot = () => ({
   makeup_drafts: [{ batch_id: 'b1', student_name: '사아자', origin: 'planned_absence', status: 'draft', options: [1, 2, 3].map((n) => ({ id: 'o' + n, starts_at: `2099-11-1${6 + n}T07:00:00.000Z`, ends_at: `2099-11-1${6 + n}T08:00:00.000Z`, sort_order: n })) }],
 });
 
-function setup({ rpc = {}, issueAttendanceCode } = {}) {
+function setup({ rpc = {}, issueAttendanceCode, students = [] } = {}) {
   const dom = new JSDOM(adminHtml, { pretendToBeVisual: true });
   const { document } = dom.window;
   const calls = [];
@@ -35,8 +35,8 @@ function setup({ rpc = {}, issueAttendanceCode } = {}) {
       const r = responses[name];
       return typeof r === 'function' ? r(args) : (r ?? { data: null, error: null });
     }),
-    from: vi.fn(() => {
-      const builder = { select: () => builder, eq: () => builder, order: () => builder, then: (resolveFn) => resolveFn({ data: [], error: null }) };
+    from: vi.fn((table) => {
+      const builder = { select: () => builder, eq: () => builder, order: () => builder, then: (resolveFn) => resolveFn({ data: table === 'students' ? students : [], error: null }) };
       return builder;
     }),
   };
@@ -47,6 +47,41 @@ const $ = (d, id) => d.getElementById(id);
 const countOf = (d, key) => d.querySelector(`[data-bucket="${key}"] .today-ops-count`).textContent;
 
 describe('admin today operations', () => {
+  it('creates one individual attendance session from a student selection without asking for a class', async () => {
+    const { document, client, calls } = setup({
+      students: [
+        { id: 's-active', name: '김개별', grade: '중2', status: 'active' },
+        { id: 's-returning', name: '박복귀', grade: '중3', status: 'returning' },
+        { id: 's-paused', name: '이휴원', grade: '중1', status: 'paused' },
+      ],
+      rpc: { admin_create_individual_class_session: { data: 'session-1', error: null } },
+    });
+    await flush();
+    const setupPanel = $(document, 'todayOpsSetup');
+    setupPanel.open = true;
+    setupPanel.dispatchEvent(new document.defaultView.Event('toggle'));
+    await flush();
+
+    expect(client.from).toHaveBeenCalledWith('students');
+    expect([...$(document, 'todayOpsSessionStudent').options].map((option) => option.textContent)).toEqual([
+      '김개별 · 중2',
+      '박복귀 · 중3',
+    ]);
+    expect(document.getElementById('todayOpsSessionGroup')).toBeNull();
+
+    $(document, 'todayOpsSessionStudent').value = 's-active';
+    $(document, 'todayOpsSessionStart').value = '2099-11-16T16:00';
+    $(document, 'todayOpsSessionEnd').value = '2099-11-16T18:00';
+    $(document, 'todayOpsSessionForm').dispatchEvent(new document.defaultView.Event('submit', { cancelable: true }));
+    await flush();
+
+    expect(calls.find(([name]) => name === 'admin_create_individual_class_session')).toEqual([
+      'admin_create_individual_class_session',
+      { p_student_id: 's-active', p_starts_at: '2099-11-16T07:00:00.000Z', p_ends_at: '2099-11-16T09:00:00.000Z' },
+    ]);
+    expect($(document, 'todayOpsResult').textContent).toBe('김개별 학생의 수업 회차와 출결 예정을 만들었습니다.');
+  });
+
   it('runs the follow-up scan and renders counts that match their lists', async () => {
     const { document, calls } = setup();
     await flush();

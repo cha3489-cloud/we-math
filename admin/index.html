@@ -100,10 +100,10 @@
         <button id=todayOpsRunTick type=button class="secondary small">지금 시간표 반영·미처리 점검</button>
       </details>
       <details id=todayOpsSetup class=today-ops-setup><summary>수업 생성·출석 기기 등록</summary>
-        <form id=todayOpsSessionForm novalidate><h4>수업 회차 만들기</h4>
-          <label>반<select id=todayOpsSessionGroup required></select></label>
+        <form id=todayOpsSessionForm novalidate><h4>개인 수업 회차 만들기</h4>
+          <p class=form-help>반명 없이 학생 한 명의 오늘 수업과 출결 예정을 만듭니다.</p>
+          <label>학생<select id=todayOpsSessionStudent required></select></label>
           <div class=form-two><label>시작<input id=todayOpsSessionStart type=datetime-local required></label><label>종료<input id=todayOpsSessionEnd type=datetime-local required></label></div>
-          <label>정원<input id=todayOpsSessionCapacity type=number min=1 max=100 value=8></label>
           <button type=submit>수업 회차 저장</button></form>
         <form id=todayOpsDeviceForm novalidate><h4>입구 출석 태블릿 등록</h4>
           <label>기기 이름<input id=todayOpsDeviceName maxlength=60 required></label>
