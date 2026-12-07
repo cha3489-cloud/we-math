@@ -291,6 +291,12 @@
       </section>
       <aside id=studentRegistryDetail class="operations-form-panel student-registry-detail" hidden>
         <div><p class=eyebrow>STUDENT DETAIL</p><h2 id=studentRegistryDetailName>학생 상세</h2><span id=studentRegistryTestBadge class=student-test-badge></span><p>학생 운영대장과 로그인 계정은 분리합니다.</p></div>
+        <section id=studentRegistryAttendanceCode class=student-attendance-code hidden aria-labelledby=studentRegistryAttendanceCodeTitle>
+          <h3 id=studentRegistryAttendanceCodeTitle>입구 출석번호</h3>
+          <p class=prototype-help>등원·하원 키오스크용 6자리 번호입니다. 학습 태블릿 로그인(전화번호+PIN)과는 별개입니다. 새로 발급하면 이전 번호는 즉시 폐기됩니다.</p>
+          <button id=studentRegistryIssueCode type=button class="secondary small">출석번호 발급 · 재발급</button>
+          <p id=studentRegistryCodeSecret class=today-ops-secret role=status aria-live=polite></p>
+        </section>
         <section id=student360 class=student-360 aria-labelledby=student360Title>
           <div class=student-360-head><h3 id=student360Title>학생 360도 통합 상세</h3><button id=student360Refresh type=button class="secondary small" hidden>새로고침</button></div>
           <p id=student360Status class=student-360-status role=status aria-live=polite></p>
@@ -323,12 +329,6 @@
           <button id=studentRegistrySubmit type=submit>테스트 정보 수정</button><p id=studentRegistryPersistenceHelp class=prototype-help>현재 브라우저 안에서만 변경됩니다. 새로고침하면 초기화됩니다.</p>
         </form>
         </details>
-        <section id=studentRegistryAttendanceCode class=student-attendance-code hidden aria-labelledby=studentRegistryAttendanceCodeTitle>
-          <h3 id=studentRegistryAttendanceCodeTitle>입구 출석번호</h3>
-          <p class=prototype-help>등원·하원 키오스크용 6자리 번호입니다. 학습 태블릿 로그인(전화번호+PIN)과는 별개입니다. 새로 발급하면 이전 번호는 즉시 폐기됩니다.</p>
-          <button id=studentRegistryIssueCode type=button class="secondary small">출석번호 발급 · 재발급</button>
-          <p id=studentRegistryCodeSecret class=today-ops-secret role=status aria-live=polite></p>
-        </section>
       </aside>
     </div>
   </section>

@@ -60,6 +60,17 @@ describe('mockup-based core operations prototype', () => {
     }
   });
 
+  it('keeps attendance-number issuance above async student history so it cannot be pushed out of view', () => {
+    const dom = new JSDOM(read('admin/index.html'));
+    const document = dom.window.document;
+    const detail = document.getElementById('studentRegistryDetail');
+    const code = document.getElementById('studentRegistryAttendanceCode');
+    const history = document.getElementById('student360');
+
+    expect(code.parentElement).toBe(detail);
+    expect(code.compareDocumentPosition(history) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('wires staged persistent storage into the student management surface without hiding fixture mode', () => {
     const admin = read('admin/index.html');
     const adminJs = read('src/portal/admin.js');
