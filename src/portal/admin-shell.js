@@ -1,6 +1,6 @@
 const ADMIN_VIEWS = ['dashboard', 'calendar', 'admissions', 'consultation-schedule', 'students', 'withdrawals', 'attendance', 'review', 'manage', 'questions'];
 const ADMIN_VIEW_COPY = {
-  dashboard: ['운영', '오늘 할 일', '실제 제출·재풀이·질문 데이터에서 지금 처리할 항목만 봅니다.'],
+  dashboard: ['운영', '오늘 할 일', '오늘 처리할 업무를 하나씩 선택하세요.'],
   calendar: ['운영', '업무 캘린더', '인근 학교의 공식 학사일정과 학원 업무를 날짜별로 확인합니다.'],
   admissions: ['학생', '입학관리', '상담 접수부터 희망 시간표 선택, 학생·보호자·수강 등록 전환까지 한 화면에서 처리합니다.'],
   'consultation-schedule': ['학생', '학습시간 배정', '상담 후 학습시간을 학원 전체 동시 정원과 과정 구성으로 검토하고 기록합니다.'],
@@ -44,6 +44,46 @@ export function createAdminNavigationGate() {
   };
 }
 
+const ADMIN_TASK_PANELS = ['todayOpsSection', 'sessionPilotSection', 'adminLearningPanel'];
+const ADMIN_TASK_SETUP_DETAILS = ['todayOpsSchedules', 'todayOpsSetup', 'sessionPilotSettings', 'sessionPilotMetricsPanel'];
+const adminTaskLaunchers = new WeakMap();
+
+export function showAdminTaskHome(document, { restoreFocus = false } = {}) {
+  const home = document.getElementById('adminTaskHome');
+  if (!home) return;
+  for (const id of ADMIN_TASK_PANELS) {
+    const panel = document.getElementById(id);
+    if (panel) panel.hidden = true;
+  }
+  home.hidden = false;
+  const launcher = adminTaskLaunchers.get(document);
+  adminTaskLaunchers.delete(document);
+  if (restoreFocus && launcher && home.contains(launcher)) launcher.focus();
+}
+
+export function openAdminTask(document, panelId, launcher = null) {
+  const home = document.getElementById('adminTaskHome');
+  const target = ADMIN_TASK_PANELS.includes(panelId) ? document.getElementById(panelId) : null;
+  if (!home || !target) return;
+  for (const id of ADMIN_TASK_SETUP_DETAILS) {
+    const details = document.getElementById(id);
+    if (details) details.open = false;
+  }
+  for (const id of ADMIN_TASK_PANELS) {
+    const panel = document.getElementById(id);
+    if (panel) panel.hidden = panel !== target;
+  }
+  home.hidden = true;
+  if (launcher) adminTaskLaunchers.set(document, launcher);
+  target.querySelector('[data-admin-task-back]')?.focus();
+}
+
+function activeAdminTaskPanel(document) {
+  const home = document.getElementById('adminTaskHome');
+  if (!home || !home.hidden) return null;
+  return ADMIN_TASK_PANELS.map((id) => document.getElementById(id)).find((panel) => panel && !panel.hidden) || null;
+}
+
 export function activateAdminView(document, requestedView, requestedTarget = '') {
   const view = safeView(requestedView);
   const target = view === 'manage' ? (requestedTarget || 'action') : '';
@@ -63,6 +103,7 @@ export function activateAdminView(document, requestedView, requestedTarget = '')
   for (const [key, element] of Object.entries(surfaces)) {
     if (element) element.hidden = key !== view;
   }
+  if (view === 'dashboard') showAdminTaskHome(document);
   const actionSection = document.getElementById('actionSection');
   const studentStatusSection = document.getElementById('studentStatusSection');
   const manageToolsHeading = document.getElementById('manageToolsHeading');
@@ -142,11 +183,16 @@ function openAdminMenu(document) {
   close?.focus();
 }
 
-export function bindAdminShell(document, onNavigate) {
+export function bindAdminShell(document, onNavigate, { onTaskEnter = () => {}, onTaskExit = () => {} } = {}) {
   const shell = document.getElementById('adminShell');
   const toggle = document.getElementById('adminMenuToggle');
   const close = document.getElementById('adminMenuClose');
   const media = mobileMenuQuery(document);
+  const exitActiveTask = () => {
+    const panel = activeAdminTaskPanel(document);
+    if (panel) onTaskExit(panel.id);
+    return panel;
+  };
 
   closeAdminMenu(document, { restoreFocus: false });
   media?.addEventListener?.('change', (event) => {
@@ -168,16 +214,38 @@ export function bindAdminShell(document, onNavigate) {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && shell?.dataset.menuOpen === 'true') closeAdminMenu(document);
   });
+  for (const button of document.querySelectorAll('[data-admin-task]')) {
+    button.addEventListener('click', () => {
+      onTaskEnter(button.dataset.adminTask);
+      openAdminTask(document, button.dataset.adminTask, button);
+    });
+  }
+  for (const button of document.querySelectorAll('[data-admin-task-back]')) {
+    button.addEventListener('click', () => {
+      exitActiveTask();
+      showAdminTaskHome(document, { restoreFocus: true });
+    });
+  }
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const panel = activeAdminTaskPanel(document);
+    if (!panel || !(event.target instanceof document.defaultView.Node) || !panel.contains(event.target)) return;
+    event.preventDefault();
+    onTaskExit(panel.id);
+    showAdminTaskHome(document, { restoreFocus: true });
+  });
 
   for (const button of document.querySelectorAll('[data-admin-view]')) {
     button.addEventListener('click', () => {
       const view = safeView(button.dataset.adminView);
+      exitActiveTask();
       closeAdminMenu(document);
       onNavigate(view, button.dataset.adminTarget || '');
     });
   }
   for (const button of document.querySelectorAll('[data-admin-dismiss-view]')) {
     button.addEventListener('click', () => {
+      exitActiveTask();
       closeAdminMenu(document, { restoreFocus: false });
       onNavigate(safeView(button.dataset.adminDismissView || 'dashboard'), '');
     });

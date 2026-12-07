@@ -81,7 +81,7 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const state = { snapshot: null, model: null, filter: null, action: null, trigger: null, busy: false, planStudent: null, plans: [], schedules: [], scheduleEdit: null, deviceAssign: null, deviceTrigger: null, destroyed: false, secretEpoch: 0 };
+  const state = { snapshot: null, model: null, filter: null, action: null, trigger: null, busy: false, planStudent: null, plans: [], schedules: [], scheduleEdit: null, deviceAssign: null, deviceTrigger: null, destroyed: false, secretEpoch: 0, taskIntent: 0 };
   const active = () => !state.destroyed && isCurrent();
   // The reissued six-digit number lives only in #todayOpsSecret. Clearing it (navigation, logout,
   // pagehide, destroy) also retires every in-flight reissue, so a late success or failure can
@@ -148,9 +148,10 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
 
   async function runMutation(perform, successCopy, after, failureCopy = mutationErrorCopy, stillCurrent = () => true) {
     if (state.busy || !active()) return false;
+    const taskIntent = state.taskIntent;
     state.busy = true;
     byId('todayOpsResult').textContent = '';
-    const current = () => active() && stillCurrent();
+    const current = () => active() && state.taskIntent === taskIntent && stillCurrent();
     let data;
     try {
       data = await perform();
@@ -747,11 +748,30 @@ export function bindTodayOperations(document, { client, issueAttendanceCode = nu
 
   byId('todayOpsRefresh').addEventListener('click', () => refresh());
   const ready = refresh();
+  function leaveTask() {
+    state.taskIntent += 1;
+    clearSecret();
+    byId('todayOpsDeviceToken').textContent = '';
+    byId('todayOpsLearningDeviceToken').textContent = '';
+    byId('todayOpsSetup').open = false;
+    byId('todayOpsSchedules').open = false;
+    byId('todayOpsActionForm').hidden = true;
+    state.action = null;
+    state.trigger = null;
+    byId('todayOpsDeviceAssign').hidden = true;
+    byId('todayOpsDeviceAssignSelect').replaceChildren();
+    state.deviceAssign = null;
+    state.deviceTrigger = null;
+    byId('todayOpsPlanPanel').hidden = true;
+    state.planStudent = null;
+    state.plans = [];
+    resetScheduleForm();
+    byId('todayOpsResult').textContent = '';
+  }
   function destroy() {
     state.destroyed = true;
-    clearSecret();
-    byId('todayOpsLearningDeviceToken').textContent = '';
+    leaveTask();
     live.stop();
   }
-  return { refresh: () => refresh(), ready, destroy, clearSecret };
+  return { refresh: () => refresh(), ready, destroy, clearSecret, leaveTask };
 }
