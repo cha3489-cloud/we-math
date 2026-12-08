@@ -109,8 +109,8 @@
         <button id=todayOpsRunTick type=button class="secondary small">지금 시간표 반영·미처리 점검</button>
       </details>
       <details id=todayOpsSetup class=today-ops-setup><summary>수업 생성·출석 기기 등록</summary>
-        <form id=todayOpsSessionForm novalidate><h4>개인 수업 회차 만들기</h4>
-          <p class=form-help>반명 없이 학생 한 명의 오늘 수업과 출결 예정을 만듭니다.</p>
+        <form id=todayOpsSessionForm novalidate><h4>임시·보강 개인 수업 1회 만들기</h4>
+          <p class=form-help>정기 일정이 아닌 예외·보강용입니다. 반명 없이 학생 한 명의 1회 수업과 출결 예정을 만듭니다.</p>
           <label>학생<select id=todayOpsSessionStudent required></select></label>
           <div class=form-two><label>시작<input id=todayOpsSessionStart type=datetime-local required></label><label>종료<input id=todayOpsSessionEnd type=datetime-local required></label></div>
           <button type=submit>수업 회차 저장</button></form>
@@ -314,6 +314,22 @@
           <button id=studentRegistryIssueCode type=button class="secondary small">출석번호 발급 · 재발급</button>
           <p id=studentRegistryCodeSecret class=today-ops-secret role=status aria-live=polite></p>
         </section>
+        <section id=studentIndividualSchedule class=student-individual-schedule hidden aria-labelledby=studentIndividualScheduleTitle>
+          <h3 id=studentIndividualScheduleTitle>정기 개별 수업 일정</h3>
+          <p class=prototype-help>반 이름 없이 학생별 주간 일정을 저장합니다. 출결·보강의 수업 기록 추가는 정기 일정이 아닌 <strong>임시·보강용 1회 수업</strong>입니다.</p>
+          <strong id=studentIndividualScheduleTruth class=student-individual-schedule-truth></strong>
+          <p id=studentIndividualScheduleStatus role=status aria-live=polite></p>
+          <form id=studentIndividualScheduleForm>
+            <div class=form-two><label>운영 모드<select name=mode><option value=basic>기본 · 평일 3회×120분</option><option value=intensive>집중 · 평일 2회×120분 + 토 180분</option></select></label><label>적용 시작<input name=effectiveFrom type=date required></label></div>
+            <label>적용 종료 <span class=optional>(선택)</span><input name=effectiveTo type=date></label>
+            <fieldset><legend>주간 3개 슬롯</legend>
+              <div class=form-two><label>요일 1<select data-slot-weekday=0><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>시작<input data-slot-time=0 type=time step=1800 required></label></div>
+              <div class=form-two><label>요일 2<select data-slot-weekday=1><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>시작<input data-slot-time=1 type=time step=1800 required></label></div>
+              <div class=form-two><label>요일 3<select data-slot-weekday=2><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>시작<input data-slot-time=2 type=time step=1800 required></label></div>
+            </fieldset>
+            <button type=submit>정기 일정 저장</button>
+          </form>
+        </section>
         <section id=student360 class=student-360 aria-labelledby=student360Title>
           <div class=student-360-head><h3 id=student360Title>학생 360도 통합 상세</h3><button id=student360Refresh type=button class="secondary small" hidden>새로고침</button></div>
           <p id=student360Status class=student-360-status role=status aria-live=polite></p>
@@ -342,6 +358,14 @@
           <div class=form-two><label>반<input name=classGroup maxlength=80></label><label>과정<input name=course maxlength=100></label></div>
           <div class=form-two><label>보호자명<input name=guardianName maxlength=40></label><label>보호자 연락처<input name=guardianPhone type=tel inputmode=tel maxlength=20></label></div>
           <label>운영 메모<textarea name=note maxlength=1000></textarea></label>
+          <fieldset id=studentRegistrationSchedule hidden><legend>등록 필수 · 정기 개별 수업 일정</legend>
+            <p class=prototype-help>학생·보호자·정기 일정은 한 번에 저장됩니다. 일정 저장이 실패하면 학생과 보호자도 등록되지 않으며 출석번호도 발급하지 않습니다.</p>
+            <div class=form-two><label>운영 모드<select name=scheduleMode required><option value=basic>기본 · 평일 3회×120분</option><option value=intensive>집중 · 평일 2회×120분 + 토 180분</option></select></label><label>적용 시작<input name=scheduleEffectiveFrom type=date required></label></div>
+            <label>적용 종료 <span class=optional>(선택)</span><input name=scheduleEffectiveTo type=date></label>
+            <div class=form-two><label>요일 1<select data-registration-slot-weekday=0 required><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>시작<input data-registration-slot-time=0 type=time step=1800 required></label></div>
+            <div class=form-two><label>요일 2<select data-registration-slot-weekday=1 required><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>시작<input data-registration-slot-time=1 type=time step=1800 required></label></div>
+            <div class=form-two><label>요일 3<select data-registration-slot-weekday=2 required><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>시작<input data-registration-slot-time=2 type=time step=1800 required></label></div>
+          </fieldset>
           <label class=check><input name=isTestData type=checkbox> 가상 테스트 학생으로 등록</label>
           <button id=studentRegistrySubmit type=submit>테스트 정보 수정</button><p id=studentRegistryPersistenceHelp class=prototype-help>현재 브라우저 안에서만 변경됩니다. 새로고침하면 초기화됩니다.</p>
         </form>

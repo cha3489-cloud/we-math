@@ -29,9 +29,9 @@ async function boot() {
   await asActor(db);
 }
 
-async function addStudent(name, profile) {
+async function addStudent(name, profile, startsAt = START, endsAt = END) {
   const s = await seedClass(db, { name });
-  const session = (await one(`select public.admin_create_class_session($1, $2, $3, 8) as id`, [s.group, START, END])).id;
+  const session = (await one(`select public.admin_create_class_session($1, $2, $3, 8) as id`, [s.group, startsAt, endsAt])).id;
   const attendance = (await one(`select id from public.attendance_records where class_session_id=$1`, [session])).id;
   if (profile) await db.query(`update public.students set account_profile_id=$1 where id=$2`, [profile, s.student]);
   return { ...s, session, attendance };
@@ -387,15 +387,16 @@ describe('pilot metrics', () => {
     await boot();
     await enable();
     const kioskToken = (await one(`select public.admin_register_kiosk_device('입구') as t`)).t;
-    const arrive = async (s) => one(`select private.kiosk_attendance_at($1, 'check_in', $2, $3::timestamptz, '198.51.100.7') as r`, [kioskToken, await testVerifier(await issueTestCode(db, s.student)), ARRIVE]);
+    const arrive = async (s, at = ARRIVE) => one(`select private.kiosk_attendance_at($1, 'check_in', $2, $3::timestamptz, '198.51.100.7') as r`, [kioskToken, await testVerifier(await issueTestCode(db, s.student)), at]);
     const ok = await addLinkedStudent('정상');
     const suspended = await addLinkedStudent('정지');
     const pinReset = await addLinkedStudent('핀초기화');
     const wrongRole = await addLinkedStudent('역할오류');
     const paused = await addLinkedStudent('휴원');
     const withdrawn = await addLinkedStudent('퇴원');
-    const unlinked = await addStudent('계정없음', null);
-    for (const s of [ok, suspended, pinReset, wrongRole, paused, withdrawn, unlinked]) await arrive(s);
+    const unlinked = await addStudent('계정없음', null, '2099-11-18T10:00:00Z', '2099-11-18T11:30:00Z');
+    for (const s of [ok, suspended, pinReset, wrongRole, paused, withdrawn]) await arrive(s);
+    await arrive(unlinked, '2099-11-18T09:55:00Z');
     await db.query(`update public.profiles set suspended_at = now() where id=$1`, [suspended.profile]);
     await db.query(`update public.profiles set must_change_pin = true where id=$1`, [pinReset.profile]);
     await db.query(`update public.user_roles set role = 'parent' where user_id=$1`, [wrongRole.profile]);
