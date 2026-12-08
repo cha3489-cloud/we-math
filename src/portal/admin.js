@@ -17,7 +17,8 @@ import {
   buildAnswerFilePath, isAnswerFilePathValid, canSubmitAnswer, answerErrorMessage,
 } from './answer-attachments.js';
 import { validateInternalNote } from './admin-internal-notes.js';
-import { activateAdminView, bindAdminShell, createAdminNavigationGate, studentSearchMatches } from './admin-shell.js';
+import { activateAdminView, bindAdminShell, createAdminNavigationGate, rememberAdminLauncher, studentSearchMatches } from './admin-shell.js';
+import { bindAdminHome } from './admin-home.js';
 import { areAttendanceBackendErrorsMissing, attendanceNextAction, isAttendanceBackendMissing } from './attendance.js';
 import { bindTodayOperations } from './kiosk-operations.js';
 import { bindSessionPilotAdmin } from './session-pilot-admin.js';
@@ -58,12 +59,16 @@ async function ensureAdmin(user) {
   if (error || data?.role !== 'admin') { await signOut(); throw new Error('관리자 권한이 필요합니다.'); }
 }
 async function callAdmin(payload) { return invokeAuthenticated('admin-users', payload); }
+// Resolves true when synced. The review itself is never rolled back; the caller reports a failure
+// only while it still owns the review workspace.
+const NOTION_SYNC_FAILED_COPY = '검토 처리는 완료됐지만 Notion 학습기록 동기화는 실패했습니다. 나중에 다시 동기화하면 됩니다.';
 async function syncReviewedSubmissionToNotion(submissionId) {
   try {
     await invokeAuthenticated('notion-learning-sync', { submissionId });
+    return true;
   } catch (error) {
     console.warn('Notion 학습기록 동기화 실패:', error.message);
-    showError(byId('adminError'), '검토 처리는 완료됐지만 Notion 학습기록 동기화는 실패했습니다. 나중에 다시 동기화하면 됩니다.');
+    return false;
   }
 }
 function safeName(name) { return name.replace(/[^a-zA-Z0-9._-]/g, '_'); }
@@ -72,7 +77,6 @@ async function cleanup(bucket, paths) { if (paths.length) await supabase.storage
 // ── 탭 ──────────────────────────────────────────────────────────────────
 let actionFilter = 'all';
 let userSearchQuery = '';
-let questionOpenCount = 0;
 let operationsSummary = { counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0 }, actionItems: [], studentItems: [] };
 const adminNavigationGate = createAdminNavigationGate();
 function isCurrentAdminNavigation(navigation) {
@@ -86,7 +90,7 @@ function refreshTodayOperations(navigation) {
   if (!todayOperations) {
     todayOperations = bindTodayOperations(document, {
       client: supabase,
-      issueAttendanceCode,
+      readAttendanceCode,
       isCurrent: () => isCurrentAdminNavigation(todayOperationsNavigation),
     });
     return todayOperations.ready;
@@ -139,36 +143,70 @@ function refreshConsultationSchedule(navigation) {
   }
   return consultationScheduleAdmin.refresh();
 }
-function updateTodayFlow() {
-  byId('todayFlowReviewCount').textContent = String(operationsSummary.counts.submitted) + '건';
-  byId('todayFlowManageCount').textContent = '후속 ' + operationsSummary.actionItems.length + '건 · 학생 ' + operationsSummary.studentItems.length + '명';
-  byId('todayFlowQuestionsCount').textContent = String(questionOpenCount) + '건';
+// 홈 · 전체 지표: read-only KPIs from the same sources the admin already uses — the
+// admin_today_operations snapshot RPC (no follow-up run), the assignment/question operations
+// summary, the exact open-question count and the canonical student registry state.
+let adminHome = null;
+let adminHomeNavigation = null;
+async function loadTodaySnapshotForHome() {
+  const { data, error } = await supabase.rpc('admin_today_operations');
+  if (error) throw error;
+  return data;
+}
+async function loadOperationsSummaryForHome() {
+  // Use this request's own result, never a default or a summary left by an older request.
+  return loadOperationsSummary();
+}
+const readRegistrySnapshot = () => ({ mode: studentRegistry.state.mode, students: studentRegistry.state.students });
+// The canonical registry is reloaded before the home computes 재원생 and 학생 현황. A load failure
+// rejects (shown as 불러오지 못했습니다); a registry backend that is not applied resolves in fixture mode.
+async function loadRegistryForHome() {
+  await studentRegistry.loadRemote();
+  return readRegistrySnapshot();
+}
+function refreshAdminHome(navigation) {
+  adminHomeNavigation = navigation;
+  if (!adminHome) {
+    adminHome = bindAdminHome(document, {
+      loaders: { snapshot: loadTodaySnapshotForHome, summary: loadOperationsSummaryForHome, questions: fetchOpenQuestionCount, registry: loadRegistryForHome },
+      readRegistry: readRegistrySnapshot,
+      isCurrent: () => isCurrentAdminNavigation(adminHomeNavigation),
+      onNavigate: (view, target, { filter = '', launcher = null } = {}) => {
+        rememberAdminLauncher(document, launcher);
+        navigateTo(view, target, { filter });
+      },
+    });
+  }
+  return adminHome.refresh();
 }
 async function switchTab(tab, target = '') {
   studentRegistry.clearSecret();
   todayOperations?.leaveTask();
   sessionPilotAdmin?.invalidate();
   const navigation = adminNavigationGate.begin();
+  resetReviewWorkspace();
   sessionPilotGeneration += 1;
   const dashboard = tab === 'dashboard';
+  const todayAttendance = tab === 'today-attendance';
+  const todayClass = tab === 'today-class';
   const attendance = tab === 'attendance';
   const admissions = tab === 'admissions';
   const consultationSchedule = tab === 'consultation-schedule';
+  const students = tab === 'students';
   const review = tab === 'review';
   const manage = tab === 'manage';
   const questions = tab === 'questions';
-  const learningWorkflow = review || manage || questions;
   activateAdminView(document, tab, target);
-  byId('adminQuickTabs').hidden = !learningWorkflow;
   byId('noSelection').hidden = !review || Boolean(current);
-  byId('tabReview').setAttribute('aria-pressed', String(review));
-  byId('tabManage').setAttribute('aria-pressed', String(manage));
-  byId('tabQuestions').setAttribute('aria-pressed', String(questions));
   try {
-    if (dashboard) await Promise.all([refreshTodayOperations(navigation), refreshSessionPilot(navigation)]);
+    if (dashboard) await refreshAdminHome(navigation);
+    if (todayAttendance) await refreshTodayOperations(navigation);
+    if (todayClass) await refreshSessionPilot(navigation);
     if (attendance) await loadAttendanceOperations(navigation);
     if (admissions) await refreshAdmissions(navigation);
     if (consultationSchedule) await refreshConsultationSchedule(navigation);
+    if (students) await studentRegistry.loadRemote();
+    if (review) await loadQueue(navigation);
     if (manage) await Promise.all([loadUsers(), loadWorkflows(), loadOperationsSummary()]);
     if (questions) await loadQuestionInbox();
   } catch (error) {
@@ -176,57 +214,39 @@ async function switchTab(tab, target = '') {
   }
   return navigation;
 }
-function exitDashboardTask() {
-  studentRegistry.clearSecret();
-  todayOperations?.leaveTask();
-  sessionPilotAdmin?.invalidate();
-  adminNavigationGate.begin();
-  sessionPilotGeneration += 1;
+// Every navigation (sidebar, home action card, back-to-home) goes through switchTab, which clears
+// attendance secrets, retires today-task intent and starts a new navigation generation before the
+// single visible panel is swapped.
+function navigateTo(view, target = '', { filter = '' } = {}) {
+  const followUps = view === 'manage' && (target || 'action') === 'action';
+  if (followUps) actionFilter = filter || 'all';
+  window.scrollTo({ top: 0, behavior: 'auto' });
+  // Resolves true once the destination finished loading and is still the latest navigation.
+  return switchTab(view, target).then((navigation) => {
+    if (!adminNavigationGate.isLatest(navigation)) return false;
+    if (followUps) {
+      renderActionItems();
+      if (filter) byId('actionSection').focus({ preventScroll: true });
+    }
+    return true;
+  }).catch((error) => { showError(byId('adminError'), error.message); return false; });
 }
-function enterDashboardTask(panelId) {
-  const navigation = adminNavigationGate.begin();
-  sessionPilotGeneration += 1;
-  const refresh = panelId === 'todayOpsSection'
-    ? refreshTodayOperations(navigation)
-    : panelId === 'sessionPilotSection'
-      ? refreshSessionPilot(navigation)
-      : Promise.resolve();
-  Promise.resolve(refresh).catch((error) => {
-    if (adminNavigationGate.isLatest(navigation)) showError(byId('adminError'), error.message);
-  });
-}
-bindAdminShell(document, (view, target) => {
-  switchTab(view, target).then((navigation) => {
-    if (!adminNavigationGate.isLatest(navigation)) return;
-    if (target === 'users') {
-      byId('userListPanel').open = true;
-      byId('userListPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    if (target === 'workflows') {
-      byId('workflowHistoryPanel').open = true;
-      byId('workflowHistoryPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    if (target === 'action') {
-      byId('actionSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    if (target === 'students') {
-      byId('studentStatusSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }).catch((error) => showError(byId('adminError'), error.message));
-}, { onTaskEnter: enterDashboardTask, onTaskExit: exitDashboardTask });
+bindAdminShell(document, (view, target) => navigateTo(view, target));
+// Topbar student search targets the canonical student registry (학생 명단), which includes students
+// without a login account and filters by name, school and course. It waits for the fresh registry
+// load of this navigation and is dropped if the operator navigated elsewhere meanwhile.
 byId('adminStudentSearchForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  userSearchQuery = byId('adminStudentSearch').value.trim();
-  if (!userSearchQuery) return;
-  try {
-    const navigation = await switchTab('manage', 'users');
-    if (!adminNavigationGate.isLatest(navigation)) return;
-    byId('userListPanel').open = true;
-    applyUserSearch();
-    byId('userListPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } catch (error) {
-    showError(byId('adminError'), error.message);
-  }
+  const query = byId('adminStudentSearch').value.trim();
+  if (!query) return;
+  const loaded = await navigateTo('students');
+  if (!loaded) return;
+  const search = byId('studentRegistrySearch');
+  search.value = query;
+  byId('studentRegistryStatus').value = '';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  search.focus({ preventScroll: true });
+  search.scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
 async function switchAndScroll(tab, elementId, target = '') {
   const navigation = await switchTab(tab, target);
@@ -234,25 +254,6 @@ async function switchAndScroll(tab, elementId, target = '') {
   byId(elementId).scrollIntoView({ behavior: 'smooth', block: 'start' });
   return true;
 }
-async function openActionFilter(filter) {
-  actionFilter = filter;
-  const navigation = await switchTab('manage');
-  if (!adminNavigationGate.isLatest(navigation)) return;
-  renderActionItems();
-  byId('actionSection').focus({ preventScroll: true });
-  byId('actionSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-byId('tabReview').addEventListener('click', () => switchTab('review').catch((error) => showError(byId('adminError'), error.message)));
-byId('tabManage').addEventListener('click', () => { actionFilter = 'all'; switchTab('manage').catch((error) => showError(byId('adminError'), error.message)); });
-byId('tabQuestions').addEventListener('click', () => switchTab('questions').catch((error) => showError(byId('adminError'), error.message)));
-byId('todayFlowReview').addEventListener('click', () => switchAndScroll('review', 'queue').catch((error) => showError(byId('adminError'), error.message)));
-byId('todayFlowManage').addEventListener('click', () => { actionFilter = 'all'; switchAndScroll('manage', 'studentStatusSection').catch((error) => showError(byId('adminError'), error.message)); });
-byId('todayFlowQuestions').addEventListener('click', () => switchAndScroll('questions', 'questionsList').catch((error) => showError(byId('adminError'), error.message)));
-byId('statPrincipalCheck').addEventListener('click', () => openActionFilter('principal_check').catch((error) => showError(byId('adminError'), error.message)));
-byId('statSubmitted').addEventListener('click', () => switchAndScroll('review', 'queue').catch((error) => showError(byId('adminError'), error.message)));
-byId('statRevision').addEventListener('click', () => openActionFilter('needs_revision').catch((error) => showError(byId('adminError'), error.message)));
-byId('statOverdue').addEventListener('click', () => openActionFilter('overdue').catch((error) => showError(byId('adminError'), error.message)));
-byId('statQuestions').addEventListener('click', () => setQuestionStudentFilter(''));
 byId('actionShowAll').addEventListener('click', () => { actionFilter = 'all'; renderActionItems(); });
 
 // ── 검토 대기열 상태 ─────────────────────────────────────────────────────
@@ -266,6 +267,20 @@ let zoom = 1;
 let rotation = 0;
 let imageRequest = 0;
 let processing = false;
+// The review intent that owns the 제출 검토 workspace: the open submission plus the navigation it
+// was opened (or decided) under. Note saves and decisions capture it before their first await and
+// write DOM/state, refresh the queue, open the next item or re-enable buttons only while they still
+// own it — never after exit/re-entry or after another submission was opened.
+let reviewIntent = null;
+const REVIEW_CONTROL_IDS = ['decideRevision', 'decideComplete', 'saveInternalNote'];
+function ownsReview(intent) {
+  return intent !== null && reviewIntent === intent && adminNavigationGate.isLatest(intent.navigation);
+}
+// A new workspace never inherits the in-flight disabled/processing state of a retired one.
+function releaseReviewControls() {
+  processing = false;
+  for (const id of REVIEW_CONTROL_IDS) byId(id).disabled = false;
+}
 const REMOTE_PAGE_SIZE = 1000;
 const queueRequestGate = createLatestRequestGate();
 const QUEUE_SELECT = 'id,title,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at)';
@@ -278,20 +293,53 @@ async function fetchQueuePage(cursor, pageSize) {
   if (error) throw error;
   return data;
 }
-async function loadQueue() {
+// Navigation exit boundary for 제출 검토: drop the selected submission, every draft input, the
+// short-lived signed URLs and the viewer state synchronously, and retire in-flight signed-URL
+// requests (imageRequest) so a late continuation can never republish after exit or re-entry.
+function resetReviewWorkspace() {
+  reviewIntent = null;
+  releaseReviewControls();
+  current = null;
+  items = [];
+  selectedTag = null;
+  images = [];
+  imageIndex = 0;
+  zoom = 1;
+  rotation = 0;
+  imageRequest += 1;
+  const img = byId('adminImage');
+  const frame = byId('adminFrame');
+  img.removeAttribute('src'); img.hidden = true; img.style.transform = '';
+  frame.removeAttribute('src'); frame.hidden = true;
+  byId('noImage').hidden = true;
+  byId('imgIndex').textContent = '';
+  byId('reviewDetail').hidden = true;
+  byId('reviewHead').textContent = '';
+  byId('attemptBody').textContent = '';
+  for (const id of ['overallComment', 'problemRef', 'itemComment', 'internalNote']) byId(id).value = '';
+  byId('redoRequired').checked = true;
+  for (const id of ['reviewError', 'viewerError', 'internalNoteStatus']) showError(byId(id), '');
+  byId('itemList').replaceChildren();
+  byId('tagChips').replaceChildren();
+  for (const row of byId('queue').querySelectorAll('.queue-row.active')) row.classList.remove('active');
+}
+
+async function loadQueue(navigation = null) {
   const request = queueRequestGate.begin();
   let assignments;
   try {
     assignments = await collectKeysetPages(fetchQueuePage, REMOTE_PAGE_SIZE);
   } catch (error) {
-    if (queueRequestGate.isLatest(request)) throw error;
+    if (queueRequestGate.isLatest(request) && isCurrentAdminNavigation(navigation)) throw error;
     return;
   }
-  if (!queueRequestGate.isLatest(request)) return;
+  if (!queueRequestGate.isLatest(request) || !isCurrentAdminNavigation(navigation)) return;
   const activeAssignments = assignments.filter(isActiveStudentAssignment);
   const nextQueue = reviewQueue(activeAssignments);
   const selected = reconcileQueueSelection(current, nextQueue);
   if (current && !selected) {
+    reviewIntent = null;
+    releaseReviewControls();
     current = null;
     items = [];
     selectedTag = null;
@@ -329,6 +377,8 @@ async function openReview(index, navigation = null) {
   const entry = queue[index];
   if (!entry || !isCurrentAdminNavigation(reviewNavigation)) return;
   current = entry;
+  reviewIntent = { navigation: reviewNavigation, submissionId: entry.attempt.id };
+  releaseReviewControls();
   items = []; selectedTag = null; zoom = 1; rotation = 0; imageIndex = 0;
   images = [...(entry.attempt.file_paths || [])];
   byId('noSelection').hidden = true;
@@ -343,7 +393,7 @@ async function openReview(index, navigation = null) {
   byId('attemptBody').textContent = entry.attempt.body ? '제출 내용: ' + entry.attempt.body : '';
   await showImage(0, reviewNavigation);
   if (!isCurrentAdminNavigation(reviewNavigation)) return;
-  await loadQueue(); // active 표시 갱신
+  await loadQueue(reviewNavigation); // active 표시 갱신 — navigation exit 뒤에는 게시하지 않음
   if (!isCurrentAdminNavigation(reviewNavigation)) return;
 
   // 검토 시작 이벤트 (실패해도 검토는 진행)
@@ -470,33 +520,51 @@ async function saveInternalNote(submissionId) {
 }
 
 byId('saveInternalNote').addEventListener('click', async () => {
-  if (!current) return;
+  // Captured before the first await: the navigation and submission this save belongs to.
+  const intent = reviewIntent;
+  if (!current || !intent) return;
+  const owns = () => ownsReview(intent);
   const button = byId('saveInternalNote');
   button.disabled = true;
   showError(byId('internalNoteStatus'), '');
   showError(byId('reviewError'), '');
   try {
-    const { note, skipped } = await saveInternalNote(current.attempt.id);
+    const { note, skipped } = await saveInternalNote(intent.submissionId);
+    if (!owns()) return;
     if (skipped) showError(byId('reviewError'), '운영 DB 적용 전이라 내부 메모는 아직 저장되지 않았습니다. 검토 확정은 계속 진행할 수 있습니다.');
     else showError(byId('internalNoteStatus'), note ? '메모를 저장했습니다.' : '메모를 비웠습니다.');
-  } catch (error) { showError(byId('reviewError'), error.message); }
-  finally { button.disabled = false; }
+  } catch (error) { if (owns()) showError(byId('reviewError'), error.message); }
+  finally { if (owns()) button.disabled = false; }
 });
 
 // ── 확정: 중복 클릭 방지 + 트랜잭션 RPC + 다음 대기 건으로 이동 ──────────
 async function decide(status) {
-  if (processing || !current) return;
-  const followUpNavigation = adminNavigationGate.begin();
+  const opened = reviewIntent;
+  if (processing || !current || !opened) return;
   showError(byId('reviewError'), '');
   const buttons = [byId('decideRevision'), byId('decideComplete')];
+  let validItems;
+  let autoComposed;
+  let body;
   try {
-    const validItems = validateFeedbackItems(items);
+    validItems = validateFeedbackItems(items);
     checkItemsForStatus(status, validItems);
     const overallComment = byId('overallComment').value;
-    const autoComposed = !String(overallComment).trim();
-    const body = composeFeedbackBody(validItems, overallComment);
-    const decidedId = current.attempt.id;
-    processing = true; buttons.forEach((b) => { b.disabled = true; });
+    autoComposed = !String(overallComment).trim();
+    body = composeFeedbackBody(validItems, overallComment);
+  } catch (error) {
+    showError(byId('reviewError'), error.message || '처리에 실패했습니다.');
+    return;
+  }
+  // Captured before the first await: the decision owns the workspace under its own navigation
+  // generation and the submission identity it was started for.
+  const followUpNavigation = adminNavigationGate.begin();
+  const decidedId = opened.submissionId;
+  const decision = { navigation: followUpNavigation, submissionId: decidedId };
+  reviewIntent = decision;
+  const owns = () => ownsReview(decision);
+  processing = true; buttons.forEach((b) => { b.disabled = true; });
+  try {
     // 내부 메모를 먼저 저장한다. 확정이 검증에서 막혀도 입력한 메모는 남는다.
     await saveInternalNote(decidedId);
     let result = await supabase.rpc('review_submission_v2', {
@@ -510,34 +578,39 @@ async function decide(status) {
       });
     }
     if (result.error) throw result.error;
-    await syncReviewedSubmissionToNotion(decidedId);
+    // The server-side chain may finish after exit; only the owning workspace sees its outcome.
+    const synced = await syncReviewedSubmissionToNotion(decidedId);
+    if (!owns()) return;
+    if (!synced) showError(byId('adminError'), NOTION_SYNC_FAILED_COPY);
     if (current?.attempt.id === decidedId) {
       current = null;
       byId('reviewDetail').hidden = true;
     }
     try {
-      await Promise.all([loadQueue(), loadOperationsSummary()]);
-      if (!adminNavigationGate.isLatest(followUpNavigation)) return;
+      await Promise.all([loadQueue(followUpNavigation), loadOperationsSummary()]);
+      if (!owns()) return;
       if (!current) {
         const next = queue.findIndex((entry) => entry.attempt.id !== decidedId);
         if (next >= 0) await openReview(next, followUpNavigation);
         else byId('noSelection').hidden = false;
       }
     } catch (error) {
-      if (!adminNavigationGate.isLatest(followUpNavigation)) return;
+      if (!owns()) return;
       console.warn('검토 처리 후 새로고침 실패:', error.message);
       showError(byId('adminError'), '처리는 완료됐지만 화면 새로고침에 실패했습니다. 페이지를 새로고침해 주세요.');
     }
   } catch (error) {
+    if (!owns()) return;
     // 이미 다른 곳에서 검토됐다면 대기열을 새로고침해 중복 검토를 방지
     if (String(error.message || '').includes('not reviewable')) {
       showError(byId('reviewError'), '이미 처리된 제출입니다. 대기열을 새로고침했습니다.');
-      current = null; byId('reviewDetail').hidden = true; await loadQueue();
+      current = null; byId('reviewDetail').hidden = true; await loadQueue(followUpNavigation);
     } else {
       showError(byId('reviewError'), error.message || '처리에 실패했습니다.');
     }
   } finally {
-    processing = false; buttons.forEach((b) => { b.disabled = false; });
+    // Only the decision that still owns the workspace releases it; openReview/exit release their own.
+    if (owns()) releaseReviewControls();
   }
 }
 byId('decideRevision').addEventListener('click', () => decide('needs_revision'));
@@ -577,15 +650,16 @@ function questionStudentName(entry) {
 function questionAssignmentTitle(entry) {
   return normalizeRelation(entry.assignments)[0]?.title || '';
 }
-async function loadQuestionCount() {
+// Exact open-question count for the home KPI (head request, no rows). Errors propagate so the
+// home card shows a failure instead of a stale or invented number, and a missing count is passed
+// through unchanged so the home shows 확인 불가 rather than a false zero.
+async function fetchOpenQuestionCount() {
   const { count, error } = await supabase
     .from('questions')
     .select('id', { count: 'exact', head: true })
     .eq('status', 'open');
-  if (error) { console.warn('질문 개수 조회 실패:', error.message); return; }
-  questionOpenCount = count || 0;
-  byId('questionCount').textContent = String(questionOpenCount);
-  updateTodayFlow();
+  if (error) throw error;
+  return count;
 }
 
 async function loadQuestionInbox() {
@@ -602,11 +676,6 @@ async function loadQuestionInbox() {
   if (error) { showError(byId('questionsError'), error.message || '질문 목록을 불러오지 못했습니다.'); return; }
   showError(byId('questionsError'), '');
   questionInbox = data || [];
-  if (!questionStudentFilter && questionStatusFilter === 'open') {
-    questionOpenCount = questionInbox.length;
-    byId('questionCount').textContent = String(questionOpenCount);
-    updateTodayFlow();
-  }
   renderQuestionInbox();
 }
 
@@ -1446,15 +1515,12 @@ async function loadOperationsSummary() {
   const activeAssignments = assignments.filter(isActiveStudentAssignment);
   const nextSummary = summarizeAdminWorkflows(activeAssignments);
   nextSummary.studentItems = summarizeStudentOperations(activeAssignments, new Date(), questions);
-  if (!operationsSummaryRequestGate.isLatest(request)) return;
+  // The caller always gets this request's own summary; only the latest one is published.
+  if (!operationsSummaryRequestGate.isLatest(request)) return nextSummary;
   operationsSummary = nextSummary;
-  byId('principalCheckCount').textContent = String(operationsSummary.counts.principal_check);
-  byId('queueCount').textContent = String(operationsSummary.counts.submitted);
-  byId('revisionCount').textContent = String(operationsSummary.counts.needs_revision);
-  byId('overdueCount').textContent = String(operationsSummary.counts.overdue);
-  updateTodayFlow();
   renderActionItems();
   renderStudentStatusItems();
+  return nextSummary;
 }
 function actionCard(entry) {
   const { assignment, status: state, label } = entry;
@@ -1504,9 +1570,8 @@ function renderActionItems() {
   byId('actionItems').replaceChildren(...rows.map(actionCard));
 }
 async function openStudentReview(studentName) {
+  // Entering review already reloads the queue under this navigation.
   const navigation = await switchTab('review');
-  if (!adminNavigationGate.isLatest(navigation)) return;
-  await loadQueue();
   if (!adminNavigationGate.isLatest(navigation)) return;
   const index = queue.findIndex((entry) => assignmentStudent(entry.assignment) === studentName);
   if (index >= 0) await openReview(index, navigation);
@@ -1745,15 +1810,10 @@ async function showAdmin(user) {
     byId('login').hidden = true; byId('logout').hidden = false;
     byId('admin').hidden = true; byId('pinChange').hidden = false; return;
   }
-  try {
-    await studentRegistry.loadRemote();
-  } catch (registryError) {
-    console.error('학생 운영대장 로드 실패:', registryError.message);
-  }
+  // The home refresh loads the canonical student registry, the operations summary, the exact
+  // open-question count and the snapshot; each source reports its own failure on the home.
   await switchTab('dashboard');
   await loadQueue();
-  await loadOperationsSummary();
-  await loadQuestionCount();
   byId('login').hidden = true; byId('logout').hidden = false;
   byId('pinChange').hidden = true; byId('admin').hidden = false;
   document.body.classList.add('admin-authenticated');

@@ -1,5 +1,9 @@
 // Admin-side attendance-code issuance always goes through the authenticated attendance-code
 // Edge Function. Browser code never calls the private-value database RPCs directly.
+// Issuance has no server request-id idempotency yet: a lost response may hide a still-running issue,
+// and a later `none`/`legacy_unavailable` read cannot prove otherwise. Until that exists, admin
+// surfaces never offer issue/convert for those states; the current number stays retrievable.
+export const ISSUANCE_UNAVAILABLE_COPY = '새 번호 발급·전환은 안전한 발급 기능이 준비될 때까지 일시적으로 사용할 수 없습니다.';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createAttendanceCodeIssuer(invoke) {

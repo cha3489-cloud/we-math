@@ -270,9 +270,10 @@ describe('admin intervention recording', () => {
 describe('admin markers', () => {
   const admin = readFileSync(resolve(root, 'src/portal/admin.js'), 'utf8');
   const css = readFileSync(resolve(root, 'src/portal/portal.css'), 'utf8');
-  it('binds the pilot on the dashboard tab and tears it down with the session', () => {
+  it('binds the pilot on the 오늘 수업 view and tears it down with the session', () => {
     expect(admin).toContain("import { bindSessionPilotAdmin } from './session-pilot-admin.js'");
-    expect(admin).toMatch(/if \(dashboard\) await Promise\.all\(\[refreshTodayOperations\(navigation\), refreshSessionPilot\(navigation\)\]\)/);
+    expect(admin).toMatch(/if \(todayClass\) await refreshSessionPilot\(navigation\)/);
+    expect(admin).toMatch(/if \(todayAttendance\) await refreshTodayOperations\(navigation\)/);
     expect(admin).toContain('sessionPilotAdmin?.destroy()');
     expect(html.indexOf('id=sessionPilotSection')).toBeGreaterThan(html.indexOf('id=todayOpsSection'));
   });

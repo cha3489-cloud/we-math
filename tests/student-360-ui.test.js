@@ -11,7 +11,7 @@ const root = resolve(import.meta.dirname, '..');
 const html = readFileSync(resolve(root, 'admin/index.html'), 'utf8');
 const css = readFileSync(resolve(root, 'src/portal/portal.css'), 'utf8');
 const start = html.indexOf('<section id=studentsSection');
-const sectionHtml = html.slice(start, html.indexOf('<section id=withdrawalsSection', start));
+const sectionHtml = html.slice(start, html.indexOf('<!-- /studentsSection -->', start));
 const flush = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 const deferred = () => { let resolve; let reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 
@@ -372,23 +372,26 @@ describe('student 360 detail in 학생 관리', () => {
     const d = new JSDOM(`<main>${sectionHtml}</main>`).window.document;
     const client = { rpc: vi.fn(async (fn, args) => (fn === 'admin_student_360' ? defaults.summary(args) : defaults.history(args))) };
     const detail = bindStudent360(d, { repository: createStudent360Repository(client) });
+    // Phase F: the number on screen comes from the read-first current-number reader, never from issuance.
     const issueAttendanceCode = vi.fn(async () => ({ code: '482913', issue_kind: 'issued' }));
+    const readAttendanceCode = vi.fn(async (id) => (id === SA ? { state: 'retrievable', code: '482913' } : { state: 'none' }));
     const registry = bindStudentRegistry(d, TEST_STUDENTS, {
       repository: { list: vi.fn(async () => [student(SA, '가학생'), student(SB, '나학생')]), create: vi.fn(), update: vi.fn() },
-      issueAttendanceCode, detailView: detail,
+      issueAttendanceCode, readAttendanceCode, detailView: detail,
     });
     await registry.loadRemote();
     d.querySelector(`#studentRegistryRows button[data-student-id="${SA}"]`).click();
     await flush();
-    d.getElementById('studentRegistryIssueCode').click();
     await registry.whenIdle();
     expect(d.getElementById('studentRegistryCodeSecret').textContent).toContain('482913');
     expect(d.getElementById('student360').textContent).not.toContain('482913');
     expect(client.rpc.mock.calls.flat().map(String).join(' ')).not.toContain('482913');
     d.querySelector(`#studentRegistryRows button[data-student-id="${SB}"]`).click();
+    expect(d.getElementById('studentRegistryCodeSecret').textContent).not.toContain('482913');
     await flush();
-    expect(d.getElementById('studentRegistryCodeSecret').textContent).toBe('');
-    expect(issueAttendanceCode).toHaveBeenCalledWith(SA);
+    expect(d.body.textContent).not.toContain('482913');
+    expect(readAttendanceCode).toHaveBeenCalledWith(SA);
+    expect(issueAttendanceCode).not.toHaveBeenCalled();
   });
 
   it('renders only the newest summary when the same student is refreshed repeatedly', async () => {

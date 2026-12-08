@@ -77,7 +77,7 @@ describe('admin 입학관리 shell', () => {
     expect(activateAdminView(d, 'admissions')).toBe('admissions');
     expect(d.getElementById('admissionsSection').hidden).toBe(false);
     expect(d.getElementById('studentsSection').hidden).toBe(true);
-    expect(d.getElementById('adminViewTitle').textContent).toBe('입학관리');
+    expect(d.getElementById('adminViewTitle').textContent).toBe('입학·상담');
     expect(sectionHtml).toContain('dry-run');
   });
 });

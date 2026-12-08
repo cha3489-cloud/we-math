@@ -1,13 +1,50 @@
-import { assignmentSlots, scheduleErrorCopy, weeklyTableModel } from './consultation-schedule.js';
+import {
+  WEEKDAY_LABELS, assignmentMatchesIntent, canonicalPlanner, draftComplete, draftProgress, intervalMinRemaining, isStartAllowed, reconcileDraftForMode,
+  scheduleErrorCopy, slotLabel, slotPayload, slotRange, toggleDraftSlot, validSaveEnvelope, weeklyTableModel,
+} from './consultation-schedule.js';
 
 const STATUS_COUNTED = new Set(['consulting', 'trial', 'confirmed']);
+const MODE_COPY = { basic: '기본 · 평일 3일 × 120분', intensive: '집중 · 평일 2일 × 120분 + 토 180분' };
+const MODE_SHORT = { basic: '기본', intensive: '집중' };
+// Definite server rejections: nothing was written, so the latest server truth is reloaded and shown.
+const DEFINITE_REJECTION = /schedule capacity exceeded|schedule assignment changed/;
+const NO_STUDENT_COPY = '학생 이름을 먼저 선택하세요.';
+const READY_COPY = '시간을 모두 골랐습니다. 저장 전 확인을 마치고 저장하세요.';
+const RESPONSE_COPY = '학습시간 배정 서버 응답 형식이 올바르지 않습니다.';
+const UNKNOWN_SEATS = '확인 불가';
+const SAVED_COPY = '학습시간 배정을 저장했습니다. 서버 정원과 과정 구성을 다시 확인했습니다.';
+const RECONCILED_COPY = '학습시간 배정을 저장했습니다. 저장 응답은 확인하지 못했지만 서버 시간표에서 같은 내용이 저장된 것을 확인했습니다.';
+// A save the canonical planner cannot prove (null/malformed/contradictory envelope, or a reload that
+// shows something else) may or may not have committed: never claimed as saved, never as failed.
+const UNCONFIRMED_COPY = '저장 결과 확인 필요: 서버 시간표에서 제출한 내용이 저장된 것을 확인하지 못했습니다. 작성 중인 내용은 그대로 두었습니다. 저장됐는지 확인하고, 필요하면 같은 내용 그대로 다시 저장하세요.';
+const RELOADED_COPY = '저장된 일정을 다시 표시했습니다.';
+const RELOAD_FAILED_COPY = '최신 시간표를 다시 불러오지 못했습니다. 새로고침해 주세요.';
+const UNCONFIRMED_RELOAD_FAILED_COPY = '저장 결과 확인 필요: 저장 결과를 확인할 수 없고 최신 시간표도 다시 불러오지 못했습니다. 새로고침한 뒤 저장됐는지 확인해 주세요.';
 
+// The operator picks only a student and start times. The draft belongs to exactly one inquiry
+// (draft.owner); switching students replaces it with that student's server assignment (or empty),
+// so unsaved changes never move to another student and are never saved automatically.
 export function bindConsultationScheduleAdmin(document, {
   client, isCurrent = () => true, newRequestId = () => globalThis.crypto.randomUUID(),
 }) {
   const byId = (id) => document.getElementById(id);
-  const state = { data: null, selectedId: '', generation: 0, destroyed: false, pending: null, busy: false };
+  const state = {
+    data: null, generation: 0, destroyed: false,
+    // Screen lifecycle epoch, distinct from load generation and student selection. Every screen
+    // entry/refresh and explicit exit bumps it; a save captured under an older epoch may still finish
+    // on the server but never again reloads, writes result/error/focus or unlocks this screen.
+    lifecycle: 0,
+    // Uncertain (indeterminate) saves by student: inquiry id → { signature, id }. Kept across student
+    // switches so the same student + same canonical payload retries with the same request id.
+    pending: new Map(),
+    // The save intent in flight ({ inquiry }); that student's whole editor is locked until it settles
+    // or the screen lifecycle moves on.
+    saving: null,
+    selection: 0, draft: null, dragId: '',
+  };
   const active = () => !state.destroyed && isCurrent();
+  const locked = () => state.saving !== null && state.saving.inquiry === state.draft?.owner;
+  const busy = () => state.saving !== null;
   const el = (tag, text, className = '') => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -19,164 +56,387 @@ export function bindConsultationScheduleAdmin(document, {
     if (response?.error) throw response.error;
     return response?.data;
   }
-  const assignment = () => (state.data?.assignments || []).find((row) => row.inquiry_id === state.selectedId) || null;
+  // state.data is only ever a canonicalPlanner() value: identities are unique, so lookups never pick
+  // the first of several contradictory rows.
+  const inquiries = () => state.data?.inquiries ?? [];
+  const inquiryFor = (id) => inquiries().find((row) => row.id === id) || null;
+  const assignmentFor = (id) => state.data?.assignmentFor(id) ?? null;
+  const capacity = () => state.data?.capacity ?? 6;
+  const studentName = () => inquiryFor(state.draft?.owner)?.student_name || '';
+  // The edited student's own canonical slots that the server counts in occupancy (same rule as
+  // private.schedule_occupancy_sources: counted status, inquiry not yet converted). Never the draft.
+  const ownCountedSlots = () => {
+    const owner = state.draft?.owner;
+    const current = owner ? assignmentFor(owner) : null;
+    if (!current || !STATUS_COUNTED.has(current.status) || inquiryFor(owner)?.converted_student_id) return [];
+    return Array.isArray(current.slots) ? current.slots : [];
+  };
+  const shortSlot = (slot) => `${WEEKDAY_LABELS[slot.weekday]} ${slot.start_time}`;
 
-  function renderInquirySelect() {
-    const select = byId('scheduleInquiry');
-    const prompt = el('option', '상담 완료 학생 선택'); prompt.value = '';
-    const options = (Array.isArray(state.data?.inquiries) ? state.data.inquiries : []).map((row) => {
-      const option = el('option', `${row.student_name}${row.grade ? ` · ${row.grade}` : ''}`);
-      option.value = row.id;
-      return option;
-    });
-    select.replaceChildren(prompt, ...options);
-    select.value = options.some((option) => option.value === state.selectedId) ? state.selectedId : '';
-    if (!select.value) state.selectedId = '';
+  function draftFromServer(id) {
+    const current = assignmentFor(id);
+    return {
+      owner: id,
+      // CAS base: the revision this draft was built from, not whatever a later reload carried.
+      revision: Number.isInteger(current?.revision) ? current.revision : 0,
+      mode: current?.mode === 'intensive' ? 'intensive' : 'basic',
+      slots: (Array.isArray(current?.slots) ? current.slots : [])
+        .map((slot) => ({ weekday: Number(slot.weekday), start_time: String(slot.start_time) })),
+      notice: '',
+    };
+  }
+  function fillConfirmFields(id) {
+    const current = assignmentFor(id);
+    byId('scheduleCourse').value = current?.course_title || '';
+    byId('scheduleUnit').value = current?.unit_title || '';
+    byId('scheduleStatus').value = current?.status || 'consulting';
+    // Review is an explicit acknowledgement for this save, never a sticky preference.
+    byId('scheduleMixReviewed').checked = false;
   }
 
-  function renderTable(targetSlots = null) {
-    const current = assignment();
-    const model = weeklyTableModel(state.data?.occupancy, targetSlots ?? current?.slots ?? []);
+  function renderChips() {
+    const rows = inquiries();
+    const chips = rows.map((row) => {
+      const chip = el('button', undefined, 'schedule-chip');
+      chip.type = 'button';
+      chip.dataset.inquiryId = row.id;
+      chip.setAttribute('draggable', 'true');
+      chip.append(el('strong', row.student_name || '학생'));
+      const meta = [row.grade, assignmentFor(row.id) ? '배정됨' : ''].filter(Boolean).join(' · ');
+      if (meta) chip.append(el('small', meta));
+      return chip;
+    });
+    byId('scheduleStudentChips').replaceChildren(...chips);
+    byId('scheduleStudentsEmpty').hidden = rows.length > 0;
+  }
+  function syncChips() {
+    for (const chip of byId('scheduleStudentChips').querySelectorAll('[data-inquiry-id]')) {
+      chip.setAttribute('aria-pressed', String(chip.dataset.inquiryId === state.draft?.owner));
+    }
+  }
+
+  function renderTable() {
+    const focused = document.activeElement?.closest?.('#scheduleWeeklyBody td');
+    const focusKey = focused ? `${focused.dataset.weekday}@${focused.dataset.time}` : '';
+    const occupancy = state.data?.occupancy;
+    const model = weeklyTableModel(occupancy, []);
+    const slots = state.draft?.slots || [];
+    const own = ownCountedSlots();
+    const name = studentName() || '학생 미선택';
     const rows = model.times.map((time) => {
-      const tr = el('tr'); tr.append(el('th', time)); tr.firstChild.scope = 'row';
+      const tr = el('tr');
+      const th = el('th', time); th.scope = 'row'; tr.append(th);
       for (let weekday = 1; weekday <= 6; weekday += 1) {
-        const cell = model.cell(weekday, time);
+        const info = model.cell(weekday, time);
         const td = el('td'); td.dataset.weekday = String(weekday); td.dataset.time = time;
-        if (!cell.open) { td.className = 'schedule-closed'; td.textContent = '—'; }
-        else {
-          if (cell.current) td.classList.add('schedule-current-target');
-          const counts = el('span', `확정 ${cell.confirmed} · 상담·체험 ${cell.tentative} · 잔여 ${cell.remaining}`, 'schedule-cell-counts');
-          const mix = el('small', cell.mixText || '과정 없음', 'schedule-cell-mix');
-          td.append(counts, mix);
+        if (!info.open) { td.className = 'schedule-closed'; td.textContent = '—'; tr.append(td); continue; }
+        const day = WEEKDAY_LABELS[weekday];
+        const button = el('button', undefined, 'schedule-start');
+        button.type = 'button';
+        const chosen = slots.find((slot) => slot.weekday === weekday);
+        const range = chosen ? slotRange(weekday, chosen.start_time) : null;
+        // Inside the selected interval: shown as the class range, but a legal start there remains a
+        // move target (same weekday → toggleDraftSlot moves the start); only illegal starts are disabled.
+        const continuation = range && range.start_time < time && time < range.end_time;
+        const rangeCopy = continuation ? `현재 ${range.start_time} → ${range.end_time} 수업 구간 안` : '';
+        button.title = info.remaining === null
+          ? `정원 ${UNKNOWN_SEATS}`
+          : `확정 ${info.confirmed} · 상담·체험 ${info.tentative} · 잔여 ${info.remaining}${info.mixText ? ` · ${info.mixText}` : ''}`;
+        if (continuation) td.classList.add('schedule-continuation');
+        if (!isStartAllowed(weekday, time)) {
+          if (!continuation) td.classList.add('schedule-no-start');
+          button.disabled = true;
+          button.textContent = continuation ? '수업 중' : '시작 불가';
+          button.setAttribute('aria-label', continuation
+            ? `${day} ${time}, ${name} 수업 중 (${range.start_time} → ${range.end_time}), 이 시각 시작은 운영 종료 시각을 넘습니다`
+            : `${day} ${time} 시작 불가, 운영 종료 시각을 넘습니다`);
+        } else {
+          const { end_time: end } = slotRange(weekday, time);
+          const remaining = intervalMinRemaining(occupancy, weekday, time, capacity(), own);
+          const selected = chosen?.start_time === time;
+          // Unknown occupancy (missing/malformed server cells) never becomes an assumed free seat:
+          // the start is disabled; an already-selected start stays pressable so it can be released.
+          const unknown = remaining === null;
+          button.setAttribute('aria-pressed', String(selected));
+          button.textContent = selected ? `${time} → ${end}` : unknown ? UNKNOWN_SEATS : `잔여 ${remaining}`;
+          if (unknown && !selected) button.disabled = true;
+          if (selected) td.classList.add('schedule-selected-start');
+          if (remaining === 0) td.classList.add('schedule-full');
+          const seat = unknown ? `정원 ${UNKNOWN_SEATS}, 서버 정원 정보를 확인하지 못했습니다`
+            : remaining === 0 ? '잔여 0, 정원 참 · 저장 시 서버가 확인' : `잔여 ${remaining}`;
+          const state = selected ? '선택됨' : continuation ? `선택 안 됨 (${rangeCopy}, 누르면 이 시각으로 이동)` : '선택 안 됨';
+          button.setAttribute('aria-label', `${day} ${time} 시작 → ${end} 종료, ${name}, ${state}, ${seat}`);
         }
+        if (locked()) button.disabled = true;
+        td.append(button);
         tr.append(td);
       }
       return tr;
     });
     byId('scheduleWeeklyBody').replaceChildren(...rows);
-  }
-
-  function fillForm() {
-    const form = byId('scheduleAssignmentForm');
-    form.hidden = !state.selectedId;
-    if (!state.selectedId) return;
-    const current = assignment();
-    byId('scheduleCourse').value = current?.course_title || '';
-    byId('scheduleUnit').value = current?.unit_title || '';
-    byId('scheduleMode').value = current?.mode || 'basic';
-    byId('scheduleStatus').value = current?.status || 'consulting';
-    // Review is an explicit acknowledgement for this save, never a sticky preference.
-    byId('scheduleMixReviewed').checked = false;
-    const defaults = [{ weekday: 1, start_time: '15:00' }, { weekday: 3, start_time: '17:00' }, { weekday: 5, start_time: '20:00' }];
-    const slots = current?.slots?.length === 3 ? current.slots : defaults;
-    [...document.querySelectorAll('[data-slot-weekday]')].forEach((node, index) => { node.value = String(slots[index].weekday); });
-    [...document.querySelectorAll('[data-slot-time]')].forEach((node, index) => { node.value = slots[index].start_time; });
-  }
-
-  function draftSlots() {
-    if (!state.selectedId || byId('scheduleAssignmentForm').hidden) return [];
-    const weekdays = [...document.querySelectorAll('[data-slot-weekday]')];
-    const times = [...document.querySelectorAll('[data-slot-time]')];
-    try {
-      return assignmentSlots(byId('scheduleMode').value, weekdays.map((node, index) => ({
-        weekday: Number(node.value), start_time: times[index].value,
-      })));
-    } catch { return []; }
-  }
-
-  function publish(data) {
-    if (!data || !Array.isArray(data.inquiries) || !Array.isArray(data.assignments) || !Array.isArray(data.occupancy)) {
-      throw new Error('학습시간 배정 서버 응답 형식이 올바르지 않습니다.');
+    if (focusKey) {
+      const [weekday, time] = focusKey.split('@');
+      const next = byId('scheduleWeeklyBody').querySelector(`td[data-weekday="${weekday}"][data-time="${time}"] button`);
+      if (next && !next.disabled) next.focus();
     }
-    state.data = data;
-    renderInquirySelect(); fillForm(); renderTable(draftSlots());
+  }
+
+  function renderDraftPanel() {
+    const draft = state.draft;
+    byId('scheduleConfirm').hidden = !draft;
+    for (const radio of document.querySelectorAll('input[name=scheduleMode]')) radio.checked = radio.value === (draft?.mode || 'basic');
+    const status = byId('scheduleDraftStatus');
+    if (!draft) {
+      status.textContent = NO_STUDENT_COPY;
+      byId('scheduleSelectedSummary').replaceChildren();
+      byId('scheduleConfirmStudent').textContent = '';
+      byId('scheduleConfirmMode').textContent = '';
+    } else {
+      const progress = draftProgress(draft.mode, draft.slots);
+      status.textContent = [draft.notice, progress].filter(Boolean).join(' ') || READY_COPY;
+      const inquiry = inquiryFor(draft.owner);
+      byId('scheduleConfirmStudent').textContent = [inquiry?.student_name, inquiry?.grade].filter(Boolean).join(' · ');
+      byId('scheduleConfirmMode').textContent = MODE_COPY[draft.mode];
+      byId('scheduleSelectedSummary').replaceChildren(...draft.slots.map((slot) => el('li', slotLabel(slot))));
+    }
+    syncSave();
+  }
+  function syncSave() {
+    const draft = state.draft;
+    byId('scheduleSave').disabled = busy() || !draft || !draftComplete(draft.mode, draft.slots);
+    const lock = locked();
+    for (const control of [...document.querySelectorAll('input[name=scheduleMode]'),
+      byId('scheduleCourse'), byId('scheduleUnit'), byId('scheduleStatus'), byId('scheduleMixReviewed')]) {
+      if (control) control.disabled = lock;
+    }
+    byId('scheduleAssignmentForm').setAttribute('aria-busy', String(lock));
+  }
+  function render() {
+    syncChips();
+    renderTable();
+    renderDraftPanel();
+  }
+
+  function selectStudent(id) {
+    if (!inquiryFor(id)) return false;
+    if (state.draft?.owner === id) return true;
+    state.selection += 1;
+    state.draft = draftFromServer(id);
+    fillConfirmFields(id);
+    byId('scheduleResult').textContent = '';
+    render();
+    return true;
+  }
+
+  function applyStart(weekday, time) {
+    if (!state.draft) {
+      byId('scheduleDraftStatus').textContent = NO_STUDENT_COPY;
+      return;
+    }
+    if (locked()) return;
+    const result = toggleDraftSlot(state.draft.mode, state.draft.slots, weekday, time);
+    state.draft.notice = result.error;
+    if (!result.error) state.draft.slots = result.slots;
+    render();
+  }
+
+  function publish(data, resetOwner) {
+    // Identity-complete planner with the complete unique canonical grid, or nothing at all: a
+    // malformed/ambiguous response never replaces the last validated planner.
+    const planner = canonicalPlanner(data);
+    if (!planner) throw new Error(RESPONSE_COPY);
+    state.data = planner;
+    if (state.draft && !inquiryFor(state.draft.owner)) {
+      state.selection += 1;
+      state.draft = null;
+    } else if (state.draft && state.draft.owner === resetOwner) {
+      state.draft = draftFromServer(resetOwner);
+      fillConfirmFields(resetOwner);
+    }
+    renderChips();
+    render();
     byId('scheduleError').textContent = '';
   }
 
-  async function refresh() {
+  // resetOwner: the student whose draft should be replaced by the newly loaded server truth.
+  // Any other student's in-progress draft is left untouched.
+  async function load(resetOwner) {
     const generation = ++state.generation;
     try {
       const data = await call('admin_schedule_planner');
       if (!active() || generation !== state.generation) return false;
-      publish(data);
+      publish(data, resetOwner);
       return true;
     } catch (error) {
       if (active() && generation === state.generation) byId('scheduleError').textContent = scheduleErrorCopy(error);
       return false;
     }
   }
-
-  function onSelect() {
-    state.selectedId = byId('scheduleInquiry').value;
-    state.pending = null;
-    byId('scheduleResult').textContent = '';
-    fillForm(); renderTable(draftSlots());
+  // Retire every save intent of the previous screen lifecycle and release its editor lock. The
+  // uncertain request-id map is kept, so an unchanged payload still retries with the same id.
+  function invalidate() {
+    state.lifecycle += 1;
+    state.generation += 1;
+    state.saving = null;
   }
+  // Screen entry / explicit refresh: a new lifecycle, then the latest server truth for the draft owner.
+  const refresh = () => {
+    invalidate();
+    return load(state.draft?.owner ?? null);
+  };
 
-  function draft() {
-    const rawSlots = [...document.querySelectorAll('[data-slot-weekday]')].map((weekday, index) => ({
-      weekday: Number(weekday.value), start_time: document.querySelectorAll('[data-slot-time]')[index].value,
-    }));
-    const mode = byId('scheduleMode').value;
+  function captureDraft() {
+    const draft = state.draft;
     return {
-      inquiry: state.selectedId,
-      expected: assignment()?.revision || 0,
-      course: byId('scheduleCourse').value.trim(), unit: byId('scheduleUnit').value.trim(), mode,
+      inquiry: draft.owner,
+      expected: draft.revision,
+      course: byId('scheduleCourse').value.trim(), unit: byId('scheduleUnit').value.trim(), mode: draft.mode,
       status: byId('scheduleStatus').value, reviewed: byId('scheduleMixReviewed').checked,
-      slots: assignmentSlots(mode, rawSlots).map(({ weekday, start_time }) => ({ weekday, start_time })),
+      slots: slotPayload(draft.mode, draft.slots),
     };
   }
 
   async function onSave(event) {
     event.preventDefault();
-    if (state.busy || !active() || !state.selectedId) return;
+    if (busy() || !active() || !state.draft) return;
     byId('scheduleResult').textContent = '';
     let value;
     try {
-      value = draft();
+      value = captureDraft();
       if (!value.course || !value.unit) throw new Error('과정과 단원을 입력해 주세요.');
       if (STATUS_COUNTED.has(value.status) && !value.reviewed) throw new Error('현재 과정 구성을 확인하고 과정 구성 확인란에 체크해 주세요.');
     } catch (error) { byId('scheduleResult').textContent = scheduleErrorCopy(error); return; }
+    // Same student + same canonical payload (an uncertain retry) reuses the request id, even after
+    // switching students in between; any change to the payload mints a new one.
     const signature = JSON.stringify(value);
-    if (!state.pending || state.pending.signature !== signature) state.pending = { signature, id: newRequestId() };
-    const pending = state.pending;
-    state.busy = true; byId('scheduleSave').disabled = true;
+    let pending = state.pending.get(value.inquiry);
+    if (!pending || pending.signature !== signature) {
+      pending = { signature, id: newRequestId() };
+      state.pending.set(value.inquiry, pending);
+    }
+    const settle = () => { if (state.pending.get(value.inquiry) === pending) state.pending.delete(value.inquiry); };
+    const selection = state.selection;
+    const lifecycle = state.lifecycle;
+    const intent = { inquiry: value.inquiry };
+    // The screen lifecycle that started this save is still the one on screen.
+    const owns = () => active() && state.lifecycle === lifecycle;
+    const sameIntent = () => owns() && state.selection === selection && state.draft?.owner === value.inquiry;
+    state.saving = intent;
+    render();
     try {
-      await call('admin_save_schedule_assignment', {
+      const response = await call('admin_save_schedule_assignment', {
         p_request_id: pending.id, p_inquiry_id: value.inquiry, p_expected_revision: value.expected,
         p_course_title: value.course, p_unit_title: value.unit, p_mode: value.mode, p_status: value.status,
         p_mix_reviewed: value.reviewed, p_slots: value.slots,
       });
-      if (!active()) return;
-      state.pending = null;
-      const refreshed = await refresh();
-      if (active()) byId('scheduleResult').textContent = refreshed
-        ? '학습시간 배정을 저장했습니다. 서버 정원과 과정 구성을 다시 확인했습니다.'
-        : '저장은 완료됐지만 최신 시간표를 다시 불러오지 못했습니다. 새로고침해 주세요.';
+      // A valid envelope must echo exactly this intent; either way, success is only shown once the
+      // canonical planner still proves it. Reload without resetting any draft until that is proven.
+      const envelopeOk = validSaveEnvelope(response, value, capacity());
+      if (!owns()) return;
+      const reloaded = await load(null);
+      if (!owns()) return;
+      if (!reloaded || !assignmentMatchesIntent(assignmentFor(value.inquiry), value)) {
+        // Indeterminate: keep the request id for a same-payload retry and leave every draft as is.
+        if (sameIntent()) byId('scheduleResult').textContent = reloaded ? UNCONFIRMED_COPY : UNCONFIRMED_RELOAD_FAILED_COPY;
+        return;
+      }
+      settle();
+      // This student's editor was locked for the whole save, so its draft is the submitted one (or a
+      // server copy); replace it with the proven server truth as the next CAS base.
+      if (state.draft?.owner === value.inquiry) {
+        state.draft = draftFromServer(value.inquiry);
+        fillConfirmFields(value.inquiry);
+        render();
+      }
+      if (sameIntent()) byId('scheduleResult').textContent = envelopeOk ? SAVED_COPY : RECONCILED_COPY;
     } catch (error) {
-      if (/schedule request conflict/.test(String(error?.message || ''))) state.pending = null;
-      if (active()) byId('scheduleResult').textContent = scheduleErrorCopy(error);
+      const message = String(error?.message || '');
+      const definite = DEFINITE_REJECTION.test(message);
+      if (definite || /schedule request conflict/.test(message)) settle();
+      if (definite && owns()) {
+        // Show the latest server truth (the saved schedule is preserved), never the rejected draft.
+        const reloaded = await load(value.inquiry);
+        if (sameIntent()) {
+          byId('scheduleResult').textContent = `${scheduleErrorCopy(error)} ${reloaded ? RELOADED_COPY : RELOAD_FAILED_COPY}`;
+        }
+      } else if (sameIntent()) byId('scheduleResult').textContent = scheduleErrorCopy(error);
     } finally {
-      state.busy = false;
-      if (!state.destroyed) byId('scheduleSave').disabled = false;
+      // Only the intent that still holds the lock releases it; a retired intent writes nothing.
+      if (state.saving === intent) {
+        state.saving = null;
+        if (!state.destroyed) render();
+      }
     }
   }
 
+  const chipFrom = (event) => event.target?.closest?.('[data-inquiry-id]');
+  const startFrom = (event) => {
+    const button = event.target?.closest?.('#scheduleWeeklyBody td > button');
+    return button && !button.disabled ? button : null;
+  };
+  const coordinates = (button) => {
+    const td = button.closest('td');
+    return [Number(td.dataset.weekday), td.dataset.time];
+  };
+  const onChipClick = (event) => { const chip = chipFrom(event); if (chip) selectStudent(chip.dataset.inquiryId); };
+  const onDragStart = (event) => {
+    const chip = chipFrom(event);
+    if (!chip) return;
+    state.dragId = chip.dataset.inquiryId;
+    if (event.dataTransfer) {
+      event.dataTransfer.setData('text/plain', chip.dataset.inquiryId);
+      event.dataTransfer.effectAllowed = 'copyMove';
+    }
+  };
+  const onDragEnd = () => { state.dragId = ''; };
+  const onTableClick = (event) => {
+    const button = startFrom(event);
+    if (button) applyStart(...coordinates(button));
+  };
+  const onDragOver = (event) => {
+    if (!state.dragId || !startFrom(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  };
+  const onDrop = (event) => {
+    const button = startFrom(event);
+    const id = event.dataTransfer?.getData?.('text/plain') || state.dragId;
+    if (!button || !id) return;
+    event.preventDefault();
+    state.dragId = '';
+    const [weekday, time] = coordinates(button);
+    if (selectStudent(id)) applyStart(weekday, time);
+  };
+  const onModeChange = (event) => {
+    const mode = event.target?.value;
+    if (!state.draft || locked() || !MODE_COPY[mode] || mode === state.draft.mode) { renderDraftPanel(); return; }
+    const { slots, released } = reconcileDraftForMode(mode, state.draft.slots);
+    state.draft.mode = mode;
+    state.draft.slots = slots;
+    state.draft.notice = released.length
+      ? `${MODE_SHORT[mode]} 과정에 맞지 않는 ${released.map(shortSlot).join(', ')} 시간을 해제했습니다.`
+      : '';
+    render();
+  };
   const onRefresh = () => { byId('scheduleResult').textContent = ''; refresh(); };
-  const onDraftChange = () => renderTable(draftSlots());
-  const draftControls = [byId('scheduleMode'), ...document.querySelectorAll('[data-slot-weekday], [data-slot-time]')];
-  byId('scheduleInquiry').addEventListener('change', onSelect);
-  byId('scheduleAssignmentForm').addEventListener('submit', onSave);
-  byId('scheduleRefresh').addEventListener('click', onRefresh);
-  for (const control of draftControls) control.addEventListener('change', onDraftChange);
+
+  const chips = byId('scheduleStudentChips');
+  const body = byId('scheduleWeeklyBody');
+  const modeControls = [...document.querySelectorAll('input[name=scheduleMode]')];
+  const listeners = [
+    [chips, 'click', onChipClick], [chips, 'dragstart', onDragStart], [chips, 'dragend', onDragEnd],
+    [body, 'click', onTableClick], [body, 'dragover', onDragOver], [body, 'drop', onDrop],
+    [byId('scheduleAssignmentForm'), 'submit', onSave], [byId('scheduleRefresh'), 'click', onRefresh],
+    ...modeControls.map((control) => [control, 'change', onModeChange]),
+  ];
+  for (const [node, type, handler] of listeners) node.addEventListener(type, handler);
+  render();
   return {
     refresh,
+    invalidate,
     destroy() {
-      state.destroyed = true; state.generation += 1;
-      byId('scheduleInquiry').removeEventListener('change', onSelect);
-      byId('scheduleAssignmentForm').removeEventListener('submit', onSave);
-      byId('scheduleRefresh').removeEventListener('click', onRefresh);
-      for (const control of draftControls) control.removeEventListener('change', onDraftChange);
+      state.destroyed = true; invalidate();
+      for (const [node, type, handler] of listeners) node.removeEventListener(type, handler);
     },
   };
 }

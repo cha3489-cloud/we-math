@@ -102,7 +102,8 @@ describe('today operations realtime + polling wiring', () => {
   it('wires cleanup into the admin lifecycle', () => {
     expect(adminJs).toMatch(/todayOperations\?\.destroy\(\)/);
     expect(adminJs).toMatch(/todayOperations\?\.leaveTask\(\)/);
-    expect(adminJs).toMatch(/onTaskExit/);
+    // Leaving 오늘 출결 is a navigation: switchTab retires the task before swapping the panel.
+    expect(adminJs).toMatch(/async function switchTab\([^)]*\) \{\s*studentRegistry\.clearSecret\(\);\s*todayOperations\?\.leaveTask\(\);/);
     expect(kioskOpsJs).not.toMatch(/student_attendance_codes|academy_devices/);
   });
 

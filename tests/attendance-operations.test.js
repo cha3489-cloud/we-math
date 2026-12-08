@@ -111,8 +111,8 @@ describe('attendance and makeup operations', () => {
     expect(admin).not.toContain('가상 출결');
 
     expect(shell).toContain("'attendance'");
-    expect(shell).toContain("attendance: ['수업운영', '출결·보강'");
-    expect(shell).toContain("attendance: document.getElementById('attendanceSection')");
+    expect(shell).toContain("attendance: ['수업·학습', '출결·보강 대장'");
+    expect(shell).toContain("attendance: 'attendanceSection'");
     expect(adminJs).toMatch(/from ['"]~?[.]?\/?attendance[.]js['"]|from ['"][.]\/attendance[.]js['"]/);
     expect(adminJs).toContain("supabase.from('attendance_records')");
     expect(adminJs).toContain("supabase.from('makeup_plans')");
@@ -139,7 +139,7 @@ describe('attendance and makeup operations', () => {
     expect(dom.window.document.getElementById('adminDashboard').hidden).toBe(true);
     expect(dom.window.document.querySelectorAll('[data-admin-view][aria-current="page"]')).toHaveLength(1);
     expect(dom.window.document.querySelector('[data-admin-view="attendance"]').getAttribute('aria-current')).toBe('page');
-    expect(dom.window.document.getElementById('adminCrumbTitle').textContent).toBe('출결·보강');
+    expect(dom.window.document.getElementById('adminCrumbTitle').textContent).toBe('출결·보강 대장');
   });
 
   it('keeps private attendance sources out of member bundles and guards stale admin loads', () => {
