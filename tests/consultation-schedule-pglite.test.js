@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createOpsDb, asActor, OPS_MIGRATIONS, ADMIN, STUDENT_PROFILE } from './helpers/ops-db.js';
+import { assignmentMatchesIntent, canonicalOccupancy, canonicalPlanner, intervalMinRemaining, validSaveEnvelope } from '../src/portal/consultation-schedule.js';
+import { occupancyGrid } from './helpers/schedule-occupancy-grid.js';
 
 const MIGRATION = '20261208500000_consultation_schedule_planner.sql';
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -79,6 +81,31 @@ describe('consultation schedule planner rules and atomic capacity', () => {
     await save({ request: 302, id: ids[1], expected: 1, status: 'ended', reviewed: false });
     const after = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
     expect(after).toMatchObject({ confirmed: 2, tentative: 3, remaining: 1 });
+  }, 60_000);
+
+  it('Phase D — returns exactly the canonical grid and save envelope the admin client validates', async () => {
+    await boot(); const id = await inquiry();
+    const empty = (await one(`select public.admin_schedule_planner() v`)).v;
+    expect(canonicalOccupancy(empty.occupancy, empty.capacity)?.size).toBe(88);
+    expect(empty.occupancy).toEqual(occupancyGrid());
+    const response = await save({ request: 500, id });
+    const intent = { inquiry: id, expected: 0, course: '중2 수학', unit: '일차함수', mode: 'basic', status: 'consulting', reviewed: true, slots: basic };
+    expect(validSaveEnvelope(response, intent, 6)).toBe(true);
+    const after = (await one(`select public.admin_schedule_planner() v`)).v;
+    expect(canonicalOccupancy(after.occupancy, after.capacity)).not.toBeNull();
+    expect(intervalMinRemaining(after.occupancy, 1, '15:00', after.capacity)).toBe(5);
+    // Phase E: the real envelope and planner row prove exactly the submitted intent, and nothing else.
+    const stored = after.assignments.find((row) => row.inquiry_id === id);
+    expect(assignmentMatchesIntent(stored, intent)).toBe(true);
+    expect(validSaveEnvelope(response, { ...intent, unit: '방정식' }, 6)).toBe(false);
+    expect(assignmentMatchesIntent(stored, { ...intent, expected: 1 })).toBe(false);
+    // A same-request replay returns the same canonical envelope, still proving the original intent.
+    expect(validSaveEnvelope(await save({ request: 500, id }), intent, 6)).toBe(true);
+    // An intensive save stores the derived Saturday 180-minute interval the client expects.
+    const next = { ...intent, expected: 1, mode: 'intensive', slots: intensive };
+    expect(validSaveEnvelope(await save({ request: 501, id, expected: 1, mode: 'intensive', slots: intensive }), next, 6)).toBe(true);
+    const intensiveRow = (await one(`select public.admin_schedule_planner() v`)).v.assignments.find((row) => row.inquiry_id === id);
+    expect(assignmentMatchesIntent(intensiveRow, next)).toBe(true);
   }, 60_000);
 
   it('uses revision CAS and payload-bound request idempotency', async () => {
@@ -170,8 +197,31 @@ describe('consultation schedule planner rules and atomic capacity', () => {
       [ids[0], revision],
     )).v;
     expect(converted.result).toBe('converted');
-    const row = (await one(`select public.admin_schedule_planner() v`)).v.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
+    const view = (await one(`select public.admin_schedule_planner() v`)).v;
+    const row = view.occupancy.find((x) => x.weekday === 1 && x.start_time === '15:00');
     expect(row).toMatchObject({ confirmed: 6, remaining: 0 });
+    // Phase F: the live planner keeps the converted inquiry's assignment but no longer lists the
+    // inquiry. The client validator accepts that real response and keeps the row out of every lookup.
+    expect(view.assignments.some((assignment) => assignment.inquiry_id === ids[0])).toBe(true);
+    expect(view.inquiries.some((inquiry) => inquiry.id === ids[0])).toBe(false);
+    const planner = canonicalPlanner(view);
+    expect(planner).not.toBeNull();
+    expect(planner.assignmentFor(ids[0])).toBeNull();
+    expect(planner.assignmentFor(ids[1])).toMatchObject({ inquiry_id: ids[1], status: 'confirmed' });
+  }, 60_000);
+
+  it('Phase F — the live planner response passes the identity-complete validator', async () => {
+    await boot();
+    const empty = (await one(`select public.admin_schedule_planner() v`)).v;
+    expect(canonicalPlanner(empty)?.inquiries).toEqual([]);
+    const a = await inquiry(1); const b = await inquiry(2);
+    await save({ request: 900, id: a });
+    await save({ request: 901, id: b, mode: 'intensive', slots: intensive, status: 'paused', reviewed: false });
+    const planner = canonicalPlanner((await one(`select public.admin_schedule_planner() v`)).v);
+    expect(planner).not.toBeNull();
+    expect(planner.inquiries.map((row) => row.id).sort()).toEqual([a, b].sort());
+    expect(planner.assignmentFor(a)).toMatchObject({ inquiry_id: a, revision: 1, mode: 'basic' });
+    expect(planner.assignmentFor(b)).toMatchObject({ inquiry_id: b, revision: 1, mode: 'intensive', status: 'paused' });
   }, 60_000);
 
   it('counts active enrollments on recurring class schedules and does not double-count converted inquiries', async () => {

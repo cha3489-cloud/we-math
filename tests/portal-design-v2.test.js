@@ -24,8 +24,7 @@ describe('portal design v2', () => {
   });
 
   it('turns the admin review view into a triage workspace', () => {
-    expect(admin).toContain('class="workspace-header"');
-    expect(admin).toContain('class="admin-stats"');
+    expect(admin).toContain('class=home-kpi-grid');
     expect(admin).toContain('class="queue-toolbar"');
     expect(admin).toContain('class="review-workbench"');
     expect(admin).toContain('확정 후 다음 제출로 이동');
@@ -40,31 +39,23 @@ describe('portal design v2', () => {
     expect(adminJs).toContain("byId('studentStatusItems').replaceChildren(...rows.map(studentStatusCard))");
   });
 
-  it('puts a one-tap today flow above admin tabs so operators do not start in raw lists', () => {
-    expect(admin).toContain('id=adminTodayFlow');
-    expect(admin).toContain('id=todayFlowReview');
-    expect(admin).toContain('id=todayFlowManage');
-    expect(admin).toContain('id=todayFlowQuestions');
-    expect(admin).toContain('오늘 운영 동선');
-    expect(admin).toContain('1. 제출 검토');
-    expect(admin).toContain('2. 학생별 상태');
-    expect(admin).toContain('3. 질문 답변');
-    expect(adminJs).toContain('function updateTodayFlow()');
-    expect(adminJs).toContain("byId('todayFlowReviewCount').textContent = String(operationsSummary.counts.submitted) + '건'");
-    expect(adminJs).toContain("byId('todayFlowManageCount').textContent = '후속 ' + operationsSummary.actionItems.length + '건 · 학생 ' + operationsSummary.studentItems.length + '명'");
-    expect(adminJs).toContain("byId('todayFlowQuestionsCount').textContent = String(questionOpenCount) + '건'");
-    expect(adminJs).toContain("byId('todayFlowManage').addEventListener('click'");
-    expect(css).toContain('.admin-today-flow');
-    expect(css).toContain('.today-flow-card');
+  it('starts operators on the 오늘 확인할 일 action list instead of raw lists', () => {
+    // Phase B: the home action list replaces the former one-tap today flow and stats strip.
+    expect(admin).toContain('id=adminHomeActions');
+    expect(admin).toContain('오늘 확인할 일');
+    expect(admin).not.toContain('id=adminTodayFlow');
+    expect(adminJs).toContain("import { bindAdminHome } from './admin-home.js'");
+    expect(css).toContain('.home-actions');
   });
 
   it('surfaces actionable revision and overdue work without making the operator inspect dates', () => {
-    for (const id of ['principalCheckCount', 'questionCount', 'revisionCount', 'overdueCount', 'actionSection', 'actionItems', 'actionEmpty', 'studentStatusSection', 'studentStatusItems']) {
+    for (const id of ['actionSection', 'actionItems', 'actionEmpty', 'studentStatusSection', 'studentStatusItems']) {
       expect(admin).toContain(`id=${id}`);
     }
+    for (const metric of ['revisionOverdue', 'questions', 'studentsNeedingAction']) expect(admin).toContain(`data-home-metric=${metric}`);
     expect(admin).toContain('오늘 후속 확인');
-    expect(admin).toContain('원장 확인 필요');
-    expect(admin).toContain('질문 미답변');
+    expect(admin).toContain('수정 대기·미제출 지연');
+    expect(admin).toContain('미답변 질문');
     expect(admin).toContain('학생별 현재 상태');
     expect(adminJs).toContain('summarizeStudentOperations');
     expect(adminJs).toContain('studentOperationStatusCopy');
@@ -118,10 +109,9 @@ describe('portal design v2', () => {
     expect(adminJs).toContain('fetchQuestionSummary');
     expect(admin).toContain('id=questionFilterStatus');
     expect(admin).toContain('id=questionFilterClear');
-    expect(adminJs).toContain("byId('questionCount').textContent");
-    expect(adminJs).toContain('loadQuestionCount');
-    expect(adminJs).toContain("switchTab('questions')");
-    expect(adminJs).toContain("openActionFilter('principal_check')");
+    expect(adminJs).toContain('fetchOpenQuestionCount');
+    expect(adminJs).toContain("switchAndScroll('questions', 'questionsList')");
+    expect(read('src/portal/admin-home.js')).toContain("filter: 'principal_check'");
     expect(admin).toContain('id=actionSummaryCount');
     expect(admin).toContain('후속 확인 집계 중');
     expect(adminJs).toContain("byId('actionSummaryCount').textContent = adminSummaryCountCopy('actions', rows)");

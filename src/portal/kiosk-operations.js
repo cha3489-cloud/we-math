@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import {
   BUCKET_QUEUE, buildOperationsBuckets, createLiveRefresh, createRefreshCoordinator, mergeQueuePage, mutationErrorCopy, REFRESH_FAILED_COPY,
 } from './operations-dashboard.js';
+import { ISSUANCE_UNAVAILABLE_COPY } from './attendance-code.js';
 
 const BUCKET_COPY = {
   message_failed: '알림 발송 실패',
@@ -29,8 +30,13 @@ const EXCEPTION_COPY = { expected_late: '사전 지각', planned_absence: '사�
 const OPS_FUNCTIONS = ['admin_run_attendance_followups', 'admin_today_operations'];
 const WEEKDAY_COPY = { 1: '월', 2: '화', 3: '수', 4: '목', 5: '금', 6: '토', 7: '일' };
 const SCHEDULE_INVALID_COPY = '요일·시작 시각·수업 시간·적용 시작일을 확인해 주세요.';
-const PLAN_PREFIX = { '숙제': 'homework', '재풀이': 'redo', '이월': 'carryover', '진도': 'auto_progress', '매쓰플랫': 'mathflat', '메모': 'note' };
-const ITEM_TYPE_COPY = Object.fromEntries(Object.entries(PLAN_PREFIX).map(([label, type]) => [type, label]));
+// The only item types admin_save_learning_plan_draft accepts, in the manual builder's order.
+const ITEM_TYPE_COPY = { homework: '숙제', redo: '재풀이', carryover: '이월', auto_progress: '진도', mathflat: '매쓰플랫', note: '메모' };
+const PLAN_ITEM_LIMIT = 30;
+const PLAN_TITLE_LIMIT = 200;
+const PLAN_BUSY_COPY = '다른 작업을 처리하는 중입니다. 잠시 후 다시 눌러 주세요.';
+const PLAN_STATUS_IDS = ['todayOpsProgressStatus', 'todayOpsPlanGenerateStatus', 'todayOpsPlanPublishStatus', 'todayOpsPlanApproveStatus', 'todayOpsPlanManualStatus'];
+const PLAN_ACTION_IDS = ['todayOpsPlanRegenerate', 'todayOpsPlanPublish', 'todayOpsPlanApprove', 'todayOpsPlanSave', 'todayOpsPlanItemAdd'];
 const DEVICE_KIND_COPY = { kiosk: '입구 출석', learning_plan: '학습계획' };
 const DEVICE_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 const isObject = (value) => Boolean(value) && typeof value === 'object';
@@ -43,15 +49,6 @@ export function isOpsBackendMissing(error) {
   if (error.code === 'PGRST202') return OPS_FUNCTIONS.some((fn) => error.message.includes('public.' + fn + ' ') || error.message.endsWith('public.' + fn));
   if (error.code === '42883') return OPS_FUNCTIONS.some((fn) => error.message.includes('public.' + fn + '('));
   return false;
-}
-
-export function parsePlanLines(text) {
-  if (typeof text !== 'string') return [];
-  return text.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 30).map((line) => {
-    const match = /^([^:：]{1,6})[:：]\s*(.+)$/.exec(line);
-    const type = match ? PLAN_PREFIX[match[1].trim()] : null;
-    return type ? { item_type: type, title: match[2].trim().slice(0, 200) } : { item_type: 'note', title: line.slice(0, 200) };
-  });
 }
 
 function kstDay(date) {
@@ -76,7 +73,9 @@ function kstSlot(value) {
 
 export function bindTodayOperations(document, {
   client,
-  issueAttendanceCode = null,
+  // Read-only: issuing/rotating/converting a code is unavailable here until the server offers
+  // request-id idempotency (a lost response could otherwise hide a still-running issuance).
+  readAttendanceCode = null,
   isCurrent = () => true,
   now = () => new Date(),
   encodeQr = (value) => QRCode.toDataURL(value, { errorCorrectionLevel: 'M', margin: 2, width: 320 }),
@@ -94,14 +93,27 @@ export function bindTodayOperations(document, {
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const state = { snapshot: null, model: null, filter: null, action: null, trigger: null, busy: false, planStudent: null, plans: [], schedules: [], scheduleEdit: null, deviceAssign: null, deviceTrigger: null, destroyed: false, secretEpoch: 0, learningSecretEpoch: 0, learningDeviceToken: null, taskIntent: 0 };
+  const state = {
+    snapshot: null, model: null, filter: null, action: null, trigger: null, busy: false,
+    planStudent: null, plans: [], planEpoch: 0, manualItems: [],
+    schedules: [], scheduleEdit: null, deviceAssign: null, deviceTrigger: null, destroyed: false,
+    secretEpoch: 0, readEpoch: 0, code: null, codeRow: null,
+    learningSecretEpoch: 0, learningDeviceToken: null, taskIntent: 0,
+  };
   const active = () => !state.destroyed && isCurrent();
-  // The reissued six-digit number lives only in #todayOpsSecret. Clearing it (navigation, logout,
-  // pagehide, destroy) also retires every in-flight reissue, so a late success or failure can
-  // never repopulate the number or its status, even after the admin returns to this view.
+  // A six-digit number lives only in #todayOpsSecret (copied only from state.code).
+  // secretEpoch: navigation, logout, pagehide, destroy and refresh() retire every in-flight read.
+  // readEpoch: a newer check retires older reads, so a stale read never overwrites a newer one.
+  function wipeCodeOutput() {
+    state.code = null;
+    state.codeRow = null;
+    byId('todayOpsSecret').textContent = '';
+    byId('todayOpsCodeCopy').hidden = true;
+  }
   function clearSecret() {
     state.secretEpoch += 1;
-    byId('todayOpsSecret').textContent = '';
+    state.readEpoch += 1;
+    wipeCodeOutput();
   }
   function clearLearningDeviceSecret() {
     state.learningSecretEpoch += 1;
@@ -127,10 +139,11 @@ export function bindTodayOperations(document, {
     if (error) throw error;
     return data;
   }
+  // Applying a snapshot does not touch the number: the explicit refresh() clears it synchronously
+  // before loading, and a mutation's or background poll's snapshot must not wipe a newer check.
   const coordinator = createRefreshCoordinator((data) => {
     if (!active()) return;
     state.snapshot = data;
-    byId('todayOpsSecret').textContent = '';
     byId('todayOpsNotice').hidden = true;
     byId('todayOpsError').textContent = '';
     render();
@@ -139,12 +152,11 @@ export function bindTodayOperations(document, {
   });
 
   // Resolves true only when a fresh snapshot was applied.
-  async function refresh(loader = load) {
+  async function reload(loader = load) {
     try {
       return await coordinator.refresh(loader);
     } catch (error) {
       if (!active()) return false;
-      byId('todayOpsSecret').textContent = '';
       if (isOpsBackendMissing(error)) {
         byId('todayOpsNotice').hidden = false;
         byId('todayOpsError').textContent = '';
@@ -158,7 +170,15 @@ export function bindTodayOperations(document, {
       return false;
     }
   }
-  const live = createLiveRefresh({ client, refresh: () => refresh(loadSnapshot), isActive: () => active() && !state.busy });
+  const live = createLiveRefresh({ client, refresh: () => reload(loadSnapshot), isActive: () => active() && !state.busy });
+  // Explicit refresh (button, return to this view): synchronously retire every pending number read
+  // and plan-panel result, clear the secret and its status, and reset the manual plan builder.
+  function refresh() {
+    clearSecret();
+    byId('todayOpsResult').textContent = '';
+    restartPlanPanel();
+    return reload(load);
+  }
 
   async function mutate(fn, args, successCopy, after) {
     return runMutation(async () => {
@@ -249,19 +269,72 @@ export function bindTodayOperations(document, {
       }
     }
     actions.append(button('학습계획', () => openPlan(row)));
-    actions.append(button('출석번호 재발급', () => { const epoch = state.secretEpoch; return runMutation(async () => {
-      if (!issueAttendanceCode) throw new Error('출석번호 발급 기능이 연결되지 않았습니다.');
-      return issueAttendanceCode(row.student_id);
-    }, '출석번호를 재발급했습니다. 이전 번호는 즉시 폐기됐습니다.', (issued) => {
-      const code = issued?.code;
-      if (typeof code === 'string' && /^\d{6}$/.test(code)) {
-        byId('todayOpsSecret').textContent = `${row.student_name || '학생'} 새 출석번호: ${code} · 학생에게 직접 전달하세요. 화면을 새로고침하면 다시 볼 수 없습니다.`;
-      }
-    }, (error) => `출석번호를 발급하지 못했습니다. 새 번호는 표시되지 않았으니 다시 시도해 주세요. (${error?.message || '알 수 없는 오류'})`,
-    () => state.secretEpoch === epoch); }));
+    // Strictly read-only: checking a number never issues, rotates or converts it.
+    actions.append(button('출석번호 확인', () => checkCode(row)));
     card.append(actions);
     return card;
   }
+
+  // ── attendance number: read-only (retrievable → show/copy; none/legacy → explanation only) ──
+  const CODE_PATTERN = /^\d{6}$/;
+  function showCode(row, code, lead) {
+    state.code = code;
+    state.codeRow = row;
+    byId('todayOpsSecret').textContent = `${row.student_name || '학생'} ${lead}: ${code} · 학생에게 직접 전달하세요. 이후에도 ‘출석번호 확인’으로 다시 볼 수 있습니다.`;
+    byId('todayOpsCodeCopy').hidden = false;
+  }
+  // No number to show: explanatory copy only, never an issue/convert control.
+  function explainCode(row, text) {
+    state.code = null;
+    state.codeRow = row;
+    byId('todayOpsSecret').textContent = text;
+    byId('todayOpsCodeCopy').hidden = true;
+  }
+  const CODE_READ_FAILED_COPY = '출석번호를 확인하지 못했습니다. 잠시 후 다시 눌러 주세요.';
+  async function checkCode(row) {
+    state.readEpoch += 1;
+    wipeCodeOutput();
+    byId('todayOpsResult').textContent = '';
+    if (!readAttendanceCode) { byId('todayOpsResult').textContent = '출석번호 확인 기능이 연결되지 않았습니다.'; return; }
+    const secretEpoch = state.secretEpoch;
+    const readEpoch = state.readEpoch;
+    const taskIntent = state.taskIntent;
+    const current = () => active() && state.secretEpoch === secretEpoch && state.readEpoch === readEpoch && state.taskIntent === taskIntent;
+    const name = row.student_name || '학생';
+    byId('todayOpsSecret').textContent = `${name} 출석번호를 확인하는 중입니다.`;
+    let result;
+    try {
+      result = await readAttendanceCode(row.student_id);
+    } catch {
+      if (!current()) return;
+      wipeCodeOutput();
+      byId('todayOpsResult').textContent = CODE_READ_FAILED_COPY;
+      return;
+    }
+    if (!current()) return;
+    const kind = isObject(result) ? result.state : null;
+    if (kind === 'retrievable' && typeof result.code === 'string' && CODE_PATTERN.test(result.code)) {
+      showCode(row, result.code, '현재 출석번호');
+    } else if (kind === 'legacy_unavailable') {
+      explainCode(row, `${name}: 기존 번호는 계속 작동하지만 복구할 수 없어 여기에 표시할 수 없습니다. ${ISSUANCE_UNAVAILABLE_COPY}`);
+    } else if (kind === 'none') {
+      explainCode(row, `${name}에게 발급된 출석번호가 없습니다. ${ISSUANCE_UNAVAILABLE_COPY}`);
+    } else {
+      // Unknown state or malformed code: fail closed.
+      wipeCodeOutput();
+      byId('todayOpsResult').textContent = CODE_READ_FAILED_COPY;
+    }
+  }
+  byId('todayOpsCodeCopy').addEventListener('click', () => {
+    const code = state.code;
+    if (byId('todayOpsCodeCopy').hidden || typeof code !== 'string' || !CODE_PATTERN.test(code)) return;
+    const epoch = state.secretEpoch;
+    const report = (copy) => { if (active() && state.secretEpoch === epoch) byId('todayOpsResult').textContent = copy; };
+    Promise.resolve().then(() => copyText(code)).then(
+      () => report('출석번호를 복사했습니다. 학생에게 직접 전달하세요.'),
+      () => report('복사하지 못했습니다. 화면의 번호를 보고 직접 전달해 주세요.'),
+    );
+  });
 
   function failedCard(message) {
     const card = el('article', 'card attendance-card');
@@ -475,13 +548,17 @@ export function bindTodayOperations(document, {
   });
 
   // ── learning plan panel ──────────────────────────────────────────────────
+  // planEpoch changes on every open/close/task exit, so a late load or mutation result for an
+  // earlier panel can never write into the panel of the student now shown.
+  const planCurrent = (epoch) => active() && state.planEpoch === epoch && state.planStudent !== null;
   async function loadPlans() {
     const student = state.planStudent;
     if (!student) return;
+    const epoch = state.planEpoch;
     const { data, error } = await client.from('daily_learning_plans')
       .select('id,status,source_revision,created_via,new_progress_approved_at,daily_learning_plan_items(id,item_type,title,student_status,teacher_status,sort_order)')
       .eq('student_id', student.student_id).eq('plan_date', kstDay(now())).order('source_revision');
-    if (state.planStudent !== student) return;
+    if (!planCurrent(epoch)) return;
     if (error) { byId('todayOpsPlanCurrent').replaceChildren(el('p', 'error', error.message)); return; }
     state.plans = Array.isArray(data) ? data : [];
     const published = state.plans.find((plan) => plan.status === 'published');
@@ -512,19 +589,18 @@ export function bindTodayOperations(document, {
       draftNodes.push(list);
     }
     byId('todayOpsPlanDraft').replaceChildren(...draftNodes);
-    byId('todayOpsPlanPublish').disabled = drafts.length === 0;
-    byId('todayOpsPlanApprove').disabled = !published || Boolean(published.new_progress_approved_at);
-    byId('todayOpsPlanRegenerate').disabled = !student.attendance_id;
+    // Step buttons stay enabled: a click that cannot proceed explains why next to the button.
   }
 
   // ── next-progress queue (admin RLS read; writes via RPC only) ────────────
   async function loadProgressTargets() {
     const student = state.planStudent;
     if (!student) return;
+    const epoch = state.planEpoch;
     const { data, error } = await client.from('student_progress_targets')
       .select('id,sequence,title,status')
       .eq('student_id', student.student_id).eq('status', 'queued').order('sequence');
-    if (state.planStudent !== student) return;
+    if (!planCurrent(epoch)) return;
     if (error) { byId('todayOpsProgressCurrent').replaceChildren(el('p', 'error', error.message)); return; }
     const queued = Array.isArray(data) ? data.filter((t) => t && typeof t === 'object') : [];
     const cancel = (target) => button('취소', async () => {
@@ -547,11 +623,99 @@ export function bindTodayOperations(document, {
     byId('todayOpsProgressMore').hidden = rest.length === 0;
   }
 
+  // ── manual draft builder (type select + content input; textContent only) ─
+  const setPlanStatus = (id, copy) => { byId(id).textContent = copy; };
+  function renderManualItems(focus = null) {
+    const items = state.manualItems;
+    const control = (action, text, aria, disabled, handler) => {
+      const node = button(text, handler);
+      node.dataset.action = action;
+      node.setAttribute('aria-label', aria);
+      node.disabled = disabled;
+      return node;
+    };
+    byId('todayOpsPlanManualList').replaceChildren(...items.map((item, index) => {
+      const label = itemLabel(item);
+      const li = el('li', 'today-ops-manual-item');
+      li.append(
+        el('span', 'today-ops-manual-title', label),
+        control('remove', '삭제', `${index + 1}번 ${label} 삭제`, false, () => removeManualItem(index)),
+        control('up', '위로', `${index + 1}번 ${label} 위로 이동`, index === 0, () => moveManualItem(index, -1)),
+        control('down', '아래로', `${index + 1}번 ${label} 아래로 이동`, index === items.length - 1, () => moveManualItem(index, 1)),
+      );
+      return li;
+    }));
+    if (!focus) return;
+    const row = byId('todayOpsPlanManualList').children[focus.index];
+    const preferred = row?.querySelector(`button[data-action="${focus.action}"]`);
+    const target = preferred && !preferred.disabled ? preferred : row?.querySelector('button:not([disabled])');
+    (target || byId('todayOpsPlanItemTitle')).focus();
+  }
+  function moveManualItem(index, delta) {
+    const to = index + delta;
+    if (to < 0 || to >= state.manualItems.length) return;
+    const items = state.manualItems.slice();
+    [items[index], items[to]] = [items[to], items[index]];
+    state.manualItems = items;
+    renderManualItems({ index: to, action: delta < 0 ? 'up' : 'down' });
+    setPlanStatus('todayOpsPlanManualStatus', `${to + 1}번째로 옮겼습니다.`);
+  }
+  function removeManualItem(index) {
+    const removed = state.manualItems[index];
+    if (!removed) return;
+    state.manualItems = state.manualItems.filter((_, i) => i !== index);
+    renderManualItems(state.manualItems.length ? { index: Math.min(index, state.manualItems.length - 1), action: 'remove' } : { index: -1 });
+    setPlanStatus('todayOpsPlanManualStatus', `${itemLabel(removed)} 항목을 뺐습니다.`);
+  }
+  function addManualItem() {
+    if (!state.planStudent) return;
+    const type = byId('todayOpsPlanItemType').value;
+    const title = byId('todayOpsPlanItemTitle').value.trim();
+    const status = 'todayOpsPlanManualStatus';
+    if (!Object.hasOwn(ITEM_TYPE_COPY, type)) { setPlanStatus(status, '항목 종류를 목록에서 골라 주세요.'); return; }
+    if (!title) { setPlanStatus(status, '내용을 입력해 주세요.'); return; }
+    if (Array.from(title).length > PLAN_TITLE_LIMIT) { setPlanStatus(status, `내용은 ${PLAN_TITLE_LIMIT}자 이하로 적어 주세요.`); return; }
+    if (state.manualItems.length >= PLAN_ITEM_LIMIT) { setPlanStatus(status, `항목은 최대 ${PLAN_ITEM_LIMIT}개까지 추가할 수 있습니다.`); return; }
+    const item = { item_type: type, title };
+    state.manualItems = [...state.manualItems, item];
+    byId('todayOpsPlanItemTitle').value = '';
+    renderManualItems();
+    setPlanStatus(status, `${itemLabel(item)} 항목을 추가했습니다. (${state.manualItems.length}/${PLAN_ITEM_LIMIT})`);
+    byId('todayOpsPlanItemTitle').focus();
+  }
+  function resetPlanBuilder() {
+    state.manualItems = [];
+    byId('todayOpsPlanItemType').value = 'homework';
+    byId('todayOpsPlanItemTitle').value = '';
+    byId('todayOpsPlanManualList').replaceChildren();
+  }
+  // Every intent boundary (open another student, close, task exit, refresh) bumps planEpoch first, so
+  // pending loads and mutations for the earlier panel can no longer write into it.
+  function resetPlanPanel() {
+    state.planEpoch += 1;
+    state.plans = [];
+    resetPlanBuilder();
+    byId('todayOpsProgressInput').value = '';
+    PLAN_STATUS_IDS.forEach((id) => setPlanStatus(id, ''));
+    PLAN_ACTION_IDS.forEach((id) => { byId(id).disabled = false; });
+    byId('todayOpsPlanCurrent').replaceChildren();
+    byId('todayOpsPlanDraft').replaceChildren();
+    byId('todayOpsProgressCurrent').replaceChildren();
+    byId('todayOpsProgressList').replaceChildren();
+  }
+  function closePlan() {
+    resetPlanPanel();
+    byId('todayOpsPlanPanel').hidden = true;
+    state.planStudent = null;
+  }
+  function restartPlanPanel() {
+    resetPlanPanel();
+    if (state.planStudent) { loadPlans(); loadProgressTargets(); }
+  }
   function openPlan(row) {
+    resetPlanPanel();
     state.planStudent = row;
     byId('todayOpsPlanTitle').textContent = `${row.student_name || '학생'} · 오늘 학습계획`;
-    byId('todayOpsPlanLines').value = '';
-    byId('todayOpsProgressInput').value = '';
     byId('todayOpsPlanManual').open = false;
     byId('todayOpsProgressMore').open = false;
     byId('todayOpsPlanPanel').hidden = false;
@@ -560,41 +724,107 @@ export function bindTodayOperations(document, {
     loadPlans();
     loadProgressTargets();
   }
+
+  // One plan step = one RPC. Progress and the outcome are shown next to the pressed button; the
+  // outcome is published only while the same panel (planEpoch) is still open. Steps never chain.
+  async function planMutation({ statusId, trigger, pendingCopy, fn, args, successCopy }) {
+    const epoch = state.planEpoch;
+    if (!planCurrent(epoch)) return { done: false, current: false };
+    if (state.busy) { setPlanStatus(statusId, PLAN_BUSY_COPY); return { done: false, current: true }; }
+    setPlanStatus(statusId, pendingCopy);
+    trigger.disabled = true;
+    let copy = '';
+    const done = await runMutation(async () => {
+      const response = await client.rpc(fn, args);
+      if (response.error) throw response.error;
+      return response.data;
+    }, (data) => (copy = typeof successCopy === 'function' ? successCopy(data) : successCopy), null,
+    (error) => (copy = mutationErrorCopy(error)), () => planCurrent(epoch));
+    const current = planCurrent(epoch);
+    if (current) {
+      trigger.disabled = false;
+      setPlanStatus(statusId, copy || byId('todayOpsResult').textContent || PLAN_BUSY_COPY);
+    }
+    return { done, current };
+  }
+
+  byId('todayOpsPlanItemAdd').addEventListener('click', addManualItem);
+  byId('todayOpsPlanItemTitle').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addManualItem(); }
+  });
   byId('todayOpsProgressForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const student = state.planStudent;
+    if (!student) return;
     const title = byId('todayOpsProgressInput').value.trim();
-    if (!student || !title) { byId('todayOpsResult').textContent = '다음 진도 내용을 입력해 주세요.'; return; }
-    const done = await mutate('admin_enqueue_progress_target', { p_student_id: student.student_id, p_title: title.slice(0, 200), p_body: '' }, '다음 진도를 대기열에 추가했습니다. 발행할 때 한 번만 사용됩니다.');
-    if (done) { byId('todayOpsProgressInput').value = ''; await loadProgressTargets(); }
+    if (!title) { setPlanStatus('todayOpsProgressStatus', '다음 진도 내용을 입력해 주세요.'); return; }
+    if (Array.from(title).length > PLAN_TITLE_LIMIT) { setPlanStatus('todayOpsProgressStatus', `다음 진도는 ${PLAN_TITLE_LIMIT}자 이하로 적어 주세요.`); return; }
+    const { done, current } = await planMutation({
+      statusId: 'todayOpsProgressStatus', trigger: byId('todayOpsProgressForm').querySelector('button[type=submit]'),
+      pendingCopy: '다음 진도를 추가하는 중입니다.', fn: 'admin_enqueue_progress_target',
+      args: { p_student_id: student.student_id, p_title: title, p_body: '' },
+      successCopy: '다음 진도를 대기열에 추가했습니다. 2단계 자동 초안에 반영됩니다.',
+    });
+    if (!current) return;
+    if (done) byId('todayOpsProgressInput').value = '';
+    await loadProgressTargets();
   });
   byId('todayOpsPlanRegenerate').addEventListener('click', async () => {
     const student = state.planStudent;
-    if (!student?.attendance_id) return;
+    if (!student) return;
+    if (!student.attendance_id) { setPlanStatus('todayOpsPlanGenerateStatus', '오늘 출결 기록이 있는 학생만 자동 초안을 만들 수 있습니다.'); return; }
     const latest = state.plans.reduce((max, plan) => Math.max(max, Number(plan.source_revision) || 0), 0);
-    const done = await mutate('admin_regenerate_learning_plan', { p_attendance_id: student.attendance_id, p_expected_revision: latest },
-      (result) => `현재 숙제·재풀이·이월·다음 진도로 새 초안${result?.revision ? ` r${result.revision}` : ''}을 만들었습니다. 발행 전에는 학생에게 보이지 않습니다.`);
-    if (done) await loadPlans();
-  });
-  byId('todayOpsPlanClose').addEventListener('click', () => { byId('todayOpsPlanPanel').hidden = true; state.planStudent = null; });
-  byId('todayOpsPlanSave').addEventListener('click', async () => {
-    const student = state.planStudent;
-    const items = parsePlanLines(byId('todayOpsPlanLines').value);
-    if (!student || !items.length) { byId('todayOpsResult').textContent = '학습계획 항목을 한 줄 이상 입력해 주세요.'; return; }
-    const done = await mutate('admin_save_learning_plan_draft', { p_student_id: student.student_id, p_plan_date: kstDay(now()), p_class_session_id: student.class_session_id ?? null, p_items: items, p_owner_note: '' }, '초안을 저장했습니다. 발행 전에는 학생에게 보이지 않습니다.');
-    if (done) { byId('todayOpsPlanLines').value = ''; await loadPlans(); }
+    const { current } = await planMutation({
+      statusId: 'todayOpsPlanGenerateStatus', trigger: byId('todayOpsPlanRegenerate'),
+      pendingCopy: '자동 초안을 만드는 중입니다.', fn: 'admin_regenerate_learning_plan',
+      args: { p_attendance_id: student.attendance_id, p_expected_revision: latest },
+      successCopy: (result) => `현재 숙제·재풀이·이월·다음 진도로 새 초안${result?.revision ? ` r${result.revision}` : ''}을 만들었습니다. 3단계에서 확인한 뒤 학생에게 보여 주세요.`,
+    });
+    // Success or CAS conflict: always show the latest server truth.
+    if (current) await loadPlans();
   });
   byId('todayOpsPlanPublish').addEventListener('click', async () => {
+    if (!state.planStudent) return;
     const draft = state.plans.filter((plan) => plan.status === 'draft').at(-1);
-    if (!draft) return;
-    await mutate('admin_publish_learning_plan', { p_plan_id: draft.id, p_expected_revision: draft.source_revision }, '학습계획을 발행했습니다. 학생 태블릿에 최신본이 표시됩니다.');
+    if (!draft) { setPlanStatus('todayOpsPlanPublishStatus', '보여줄 초안이 없습니다. 먼저 2단계 ‘자동 초안 만들기’를 눌러 주세요.'); return; }
+    const { current } = await planMutation({
+      statusId: 'todayOpsPlanPublishStatus', trigger: byId('todayOpsPlanPublish'),
+      pendingCopy: '학생 화면에 보여주는 중입니다.', fn: 'admin_publish_learning_plan',
+      args: { p_plan_id: draft.id, p_expected_revision: draft.source_revision },
+      successCopy: `초안 r${draft.source_revision}을 학생에게 보여줬습니다. 학생 태블릿에 최신본이 표시됩니다.`,
+    });
+    if (!current) return;
     await loadPlans();
     await loadProgressTargets();
   });
   byId('todayOpsPlanApprove').addEventListener('click', async () => {
+    if (!state.planStudent) return;
     const published = state.plans.find((plan) => plan.status === 'published');
-    if (!published) return;
-    await mutate('admin_approve_new_progress', { p_plan_id: published.id }, '남은 항목을 확인하고 새 진도 시작을 승인했습니다.');
+    if (!published) { setPlanStatus('todayOpsPlanApproveStatus', '학생에게 보이는 계획이 없습니다. 먼저 3단계 ‘학생에게 보여주기’를 마쳐 주세요.'); return; }
+    if (published.new_progress_approved_at) { setPlanStatus('todayOpsPlanApproveStatus', '이 계획은 이미 새 진도 시작이 확인됐습니다.'); return; }
+    const { current } = await planMutation({
+      statusId: 'todayOpsPlanApproveStatus', trigger: byId('todayOpsPlanApprove'),
+      pendingCopy: '새 진도 시작을 기록하는 중입니다.', fn: 'admin_approve_new_progress',
+      args: { p_plan_id: published.id },
+      successCopy: '남은 항목을 확인하고 새 진도 시작을 승인했습니다.',
+    });
+    if (current) await loadPlans();
+  });
+  byId('todayOpsPlanClose').addEventListener('click', closePlan);
+  byId('todayOpsPlanSave').addEventListener('click', async () => {
+    const student = state.planStudent;
+    if (!student) return;
+    if (!state.manualItems.length) { setPlanStatus('todayOpsPlanManualStatus', '추가한 항목이 없습니다. 종류와 내용을 적고 ‘추가’를 눌러 주세요.'); return; }
+    // Exactly the visible order; sort_order is assigned by the RPC from array position.
+    const items = state.manualItems.map(({ item_type, title }) => ({ item_type, title }));
+    const { done, current } = await planMutation({
+      statusId: 'todayOpsPlanManualStatus', trigger: byId('todayOpsPlanSave'),
+      pendingCopy: '직접 만든 초안을 저장하는 중입니다.', fn: 'admin_save_learning_plan_draft',
+      args: { p_student_id: student.student_id, p_plan_date: kstDay(now()), p_class_session_id: student.class_session_id ?? null, p_items: items, p_owner_note: '' },
+      successCopy: '초안을 저장했습니다. 3단계에서 확인한 뒤 학생에게 보여 주세요.',
+    });
+    if (!current) return;
+    if (done) resetPlanBuilder();
     await loadPlans();
   });
 
@@ -815,9 +1045,7 @@ export function bindTodayOperations(document, {
     byId('todayOpsDeviceAssignSelect').replaceChildren();
     state.deviceAssign = null;
     state.deviceTrigger = null;
-    byId('todayOpsPlanPanel').hidden = true;
-    state.planStudent = null;
-    state.plans = [];
+    closePlan();
     resetScheduleForm();
     byId('todayOpsResult').textContent = '';
   }

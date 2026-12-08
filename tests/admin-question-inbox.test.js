@@ -8,8 +8,8 @@ const admin = read('src/portal/admin.js');
 const html = read('admin/index.html');
 
 describe('admin question inbox — tab and markup', () => {
-  it('adds a third tab alongside review and manage', () => {
-    expect(html).toContain('id=tabQuestions');
+  it('ships the questions view as its own sidebar destination', () => {
+    expect(html).toContain('data-admin-view=questions');
     expect(html).toContain('id=questionsSection');
     expect(html).toContain('id=questionsList');
     expect(html).toContain('id=questionsEmpty');
@@ -22,12 +22,12 @@ describe('admin question inbox — tab and markup', () => {
     expect(admin).toContain("const manage = tab === 'manage';");
     expect(admin).toContain("const questions = tab === 'questions';");
     expect(admin).toContain('activateAdminView(document, tab, target);');
-    expect(admin).toContain("byId('adminQuickTabs').hidden = !learningWorkflow;");
+    expect(admin).not.toContain('adminQuickTabs');
   });
 
-  it('loads the inbox only when the questions tab is opened, like the manage tab', () => {
+  it('loads the inbox only when the questions view is opened, like the manage view', () => {
     expect(admin).toMatch(/if \(questions\) await loadQuestionInbox\(\);/);
-    expect(admin).toContain("byId('tabQuestions').addEventListener('click', () => switchTab('questions')");
+    expect(admin).toContain('bindAdminShell(document, (view, target) => navigateTo(view, target));');
   });
 });
 
@@ -444,11 +444,12 @@ describe('admin question inbox — answered list filter', () => {
     expect(admin).toContain("byId('questionShowAnswered').addEventListener('click'");
   });
 
-  it('keeps the dashboard question count tied to open questions even when viewing answered history', () => {
+  it('keeps the home question KPI on the exact open count, never the bounded inbox page', () => {
     const fn = admin.match(/async function loadQuestionInbox\(\)[\s\S]*?\n\}/)?.[0] ?? '';
-    expect(fn).toContain("if (!questionStudentFilter && questionStatusFilter === 'open')");
-    expect(fn).toContain("questionOpenCount = questionInbox.length");
-    expect(fn).toContain("byId('questionCount').textContent = String(questionOpenCount)");
-    expect(fn).toContain('updateTodayFlow()');
+    expect(fn).not.toContain('questionOpenCount');
+    const count = admin.match(/async function fetchOpenQuestionCount\(\)[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(count).toContain(".select('id', { count: 'exact', head: true })");
+    expect(count).toContain(".eq('status', 'open')");
+    expect(count).toContain('if (error) throw error;');
   });
 });

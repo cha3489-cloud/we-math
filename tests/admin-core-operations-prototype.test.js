@@ -11,34 +11,31 @@ function prototypeDom() {
   return new JSDOM(`
     <button id="calendarNav" data-admin-view="calendar"></button>
     <button id="studentsNav" data-admin-view="students"></button>
-    <button id="withdrawalsNav" data-admin-view="withdrawals"></button>
     <span id="adminCrumbGroup"></span><span id="adminCrumbTitle"></span>
     <h1 id="adminViewTitle"></h1><p id="adminViewDescription"></p>
     <main id="adminDashboard"></main><section id="reviewSection"></section>
     <section id="manageSection"></section><section id="questionsSection"></section>
     <section id="calendarSection"></section><section id="studentsSection"></section>
-    <section id="withdrawalsSection"></section>
   `);
 }
 
 describe('mockup-based core operations prototype', () => {
-  it('ships the three reference-shaped work surfaces with only the explicitly approved synthetic pilot records', () => {
+  it('ships the real reference-shaped work surfaces with only the explicitly approved synthetic pilot records', () => {
     const admin = read('admin/index.html');
     const registry = read('src/portal/student-registry.js');
 
     expect(admin).toContain('data-admin-view=calendar');
     expect(admin).toContain('data-admin-view=students');
-    expect(admin).toContain('data-admin-view=withdrawals');
     expect(admin).toContain('id=calendarSection');
     expect(admin).toContain('id=studentsSection');
-    expect(admin).toContain('id=withdrawalsSection');
+    // Phase B: the non-saving 퇴원 관리 mock is not a real feature, so it is not shipped as a menu.
+    expect(admin).not.toContain('data-admin-view=withdrawals');
+    expect(admin).not.toContain('id=withdrawalsSection');
     expect(admin).toContain('업무 일정 등록');
     expect(admin).toContain('테스트 정보 수정');
-    expect(admin).toContain('퇴원·휴원 기록');
     expect(admin).toContain('공식 학사일정 확인본');
     expect(admin).toContain('id=schoolCalendarGrid');
     expect(admin).toContain('id=calendarSchoolFilter');
-    expect(admin).toContain('퇴원·휴원 기록이 없습니다.');
     expect(registry).toContain("name: '홍길동1'");
     expect(registry).toContain("name: '홍길동2'");
     expect(registry).toContain("name: '홍길동3'");
@@ -53,9 +50,6 @@ describe('mockup-based core operations prototype', () => {
       expect(admin).toContain(label);
     }
     for (const heading of ['학생명', '상태', '학년', '학교', '반', '과정', '보호자 연락처', '상세']) {
-      expect(admin).toContain(`<th>${heading}</th>`);
-    }
-    for (const heading of ['학생명', '등록일', '마지막 수업일', '퇴원·휴원일', '재원기간', '사유', '복학 여부']) {
       expect(admin).toContain(`<th>${heading}</th>`);
     }
   });
@@ -98,9 +92,8 @@ describe('mockup-based core operations prototype', () => {
   });
 
   it.each([
-    ['calendar', '운영', '업무 캘린더', '공식 학사일정'],
-    ['students', '학생', '학생 관리', '학생 운영 원본'],
-    ['withdrawals', '학생', '퇴원 관리', '퇴원·휴원 이력'],
+    ['calendar', '운영 정보', '학교 일정', '공식 학사일정'],
+    ['students', '학생', '학생 명단', '학생 운영 원본'],
   ])('activates only the %s surface and updates its heading', (view, group, title, description) => {
     const dom = prototypeDom();
     const document = dom.window.document;

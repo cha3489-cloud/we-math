@@ -12,53 +12,77 @@
   <div id=adminShell class=admin-shell data-menu-open=false>
     <aside id=adminSidebar class=admin-sidebar aria-label="시퀀스 수학 운영 메뉴">
       <div class=admin-sidebar-brand><span class=brand-mark aria-hidden=true>S</span><span><strong>시퀀스 수학</strong><small>학생 운영 시스템</small></span><button id=adminMenuClose class=admin-menu-close type=button aria-label="운영 메뉴 닫기">×</button></div>
-      <nav class=admin-sidebar-nav>
-        <p>학원 운영</p>
-        <button type=button data-admin-view=dashboard aria-current=page><span aria-hidden=true>⌂</span>오늘 할 일</button>
-        <button type=button data-admin-view=calendar><span aria-hidden=true>▦</span>업무 캘린더</button>
-        <p>학생 운영</p>
-        <button type=button data-admin-view=admissions><span aria-hidden=true>✚</span>입학관리</button>
+      <nav class=admin-sidebar-nav aria-label="운영 메뉴">
+        <p>홈</p>
+        <button type=button data-admin-view=dashboard aria-current=page><span aria-hidden=true>⌂</span>전체 지표</button>
+        <p>오늘</p>
+        <button type=button data-admin-view=today-attendance><span aria-hidden=true>◷</span>오늘 출결</button>
+        <button type=button data-admin-view=today-class><span aria-hidden=true>✎</span>오늘 수업</button>
+        <p>학생</p>
+        <button type=button data-admin-view=admissions><span aria-hidden=true>✚</span>입학·상담</button>
         <button type=button data-admin-view=consultation-schedule><span aria-hidden=true>▦</span>학습시간 배정</button>
-        <button type=button data-admin-view=students><span aria-hidden=true>♙</span>학생 관리</button>
-        <button type=button data-admin-view=withdrawals><span aria-hidden=true>↪</span>퇴원 관리</button>
+        <button type=button data-admin-view=students><span aria-hidden=true>♙</span>학생 명단</button>
         <button type=button data-admin-view=manage data-admin-target=users><span aria-hidden=true>⚙</span>계정 관리</button>
-        <button type=button data-admin-view=manage data-admin-target=action><span aria-hidden=true>◎</span>오늘 후속 확인</button>
-        <p>수업운영</p>
-        <button type=button data-admin-view=attendance><span aria-hidden=true>◷</span>출결·보강 관리</button>
-        <p>학습관리</p>
+        <p>수업·학습</p>
+        <button type=button data-admin-view=attendance><span aria-hidden=true>▤</span>출결·보강 대장</button>
+        <button type=button data-admin-view=manage data-admin-target=action><span aria-hidden=true>◎</span>후속 확인</button>
+        <button type=button data-admin-view=manage data-admin-target=workflows><span aria-hidden=true>≡</span>과제·제출</button>
         <button type=button data-admin-view=review><span aria-hidden=true>✓</span>제출 검토</button>
-        <button type=button data-admin-view=manage data-admin-target=workflows><span aria-hidden=true>≡</span>과제·제출·재풀이</button>
-        <button type=button data-admin-view=manage data-admin-target=students><span aria-hidden=true>∑</span>학생별 학습상태</button>
         <button type=button data-admin-view=questions><span aria-hidden=true>?</span>질문</button>
+        <p>운영 정보</p>
+        <button type=button data-admin-view=calendar><span aria-hidden=true>▦</span>학교 일정</button>
         <p>외부 도구</p>
         <a href=https://teacher.mathflat.com target=_blank rel="noopener noreferrer"><span aria-hidden=true>↗</span>매쓰플랫</a>
       </nav>
-      <div class=admin-sidebar-note><strong>운영·테스트 데이터 구분</strong><span>학생 관리의 홍길동 3명만 가상 테스트 데이터입니다.</span></div>
+      <div class=admin-sidebar-note><strong>운영·테스트 데이터 구분</strong><span>학생 명단의 홍길동 3명만 가상 테스트 데이터입니다.</span></div>
     </aside>
     <div id=adminShellMain class=admin-shell-main>
       <header class=academy-topbar>
         <button id=adminMenuToggle class="secondary admin-menu-toggle" type=button aria-expanded=false aria-controls=adminSidebar>메뉴</button>
-        <div class=academy-breadcrumb aria-label="현재 위치"><span id=adminCrumbGroup>운영</span><span aria-hidden=true>›</span><strong id=adminCrumbTitle>오늘 할 일</strong></div>
+        <div class=academy-breadcrumb aria-label="현재 위치"><span id=adminCrumbGroup>홈</span><span aria-hidden=true>›</span><strong id=adminCrumbTitle>전체 지표</strong></div>
         <form id=adminStudentSearchForm class=academy-search role=search><button type=submit aria-label="학생 검색">⌕</button><input id=adminStudentSearch type=search aria-label="학생 이름" placeholder="학생 이름 검색" required></form>
         <span class=academy-live-badge>운영 시스템</span>
       </header>
-      <div class=academy-page-heading><div><h1 id=adminViewTitle>오늘 할 일</h1><p id=adminViewDescription>오늘 처리할 업무를 하나씩 선택하세요.</p></div></div>
-      <section id=adminDashboard>
-    <section id=adminTaskHome class=admin-task-home aria-labelledby=adminTaskHomeTitle>
-      <h2 id=adminTaskHomeTitle class=admin-task-home-title>지금 할 업무를 선택하세요</h2>
-      <div class=admin-task-list>
-        <button type=button class=admin-task-choice data-admin-task=todayOpsSection aria-controls=todayOpsSection><strong>오늘 출결 현황</strong><small>등·하원, 결석 연락, 학부모 알림을 처리합니다.</small></button>
-        <button type=button class=admin-task-choice data-admin-task=sessionPilotSection aria-controls=sessionPilotSection><strong>오늘 수업 입력</strong><small>수업 기록과 데일리 리포트를 작성합니다.</small></button>
-        <button type=button class=admin-task-choice data-admin-task=adminLearningPanel aria-controls=adminLearningPanel><strong>과제·질문 처리</strong><small>제출 검토, 학생별 후속 조치, 질문 답변으로 이동합니다.</small></button>
-      </div>
-    </section>
-    <section id=todayOpsSection class="today-ops admin-task-panel" aria-labelledby=todayOpsTitle hidden>
-      <button type=button class="secondary admin-task-back" data-admin-task-back>오늘 할 일로 돌아가기</button>
+      <div id=adminViews class=admin-views>
+      <div class=academy-page-heading><div><h1 id=adminViewTitle tabindex=-1>전체 지표</h1><p id=adminViewDescription>학원 전체 운영 상태를 한 화면에서 확인합니다.</p></div><button id=adminViewBack type=button class="secondary admin-view-back" hidden>← 전체 지표</button></div>
+      <p id=adminError class=error role=alert></p>
+      <section id=adminDashboard class=admin-home aria-labelledby=adminViewTitle>
+        <p id=adminHomeStatus class=home-status role=status aria-live=polite></p>
+        <div id=adminHomeTabs class=home-tabs role=tablist aria-label="지표 보기">
+          <button id=adminHomeTabToday type=button class=home-tab role=tab aria-selected=true aria-controls=adminHomeToday>오늘 운영</button>
+          <button id=adminHomeTabLearning type=button class=home-tab role=tab aria-selected=false aria-controls=adminHomeLearning tabindex=-1>출결·학습</button>
+        </div>
+        <div id=adminHomeToday class=home-kpi-grid role=tabpanel aria-labelledby=adminHomeTabToday>
+          <article class=home-kpi data-home-metric=enrolled data-state=loading><p class=home-kpi-label>재원생</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+          <article class=home-kpi data-home-metric=sessionsToday data-state=loading><p class=home-kpi-label>오늘 수업</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+          <article class=home-kpi data-home-metric=missing data-state=loading><p class=home-kpi-label>출석 미확인</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+          <article class=home-kpi data-home-metric=checkout data-state=loading><p class=home-kpi-label>하원 확인 필요</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+        </div>
+        <div id=adminHomeLearning class=home-kpi-grid role=tabpanel aria-labelledby=adminHomeTabLearning hidden>
+          <article class=home-kpi data-home-metric=submitted data-state=loading><p class=home-kpi-label>제출 검토 대기</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+          <article class=home-kpi data-home-metric=revisionOverdue data-state=loading><p class=home-kpi-label>수정 대기·미제출 지연</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+          <article class=home-kpi data-home-metric=questions data-state=loading><p class=home-kpi-label>미답변 질문</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+          <article class=home-kpi data-home-metric=studentsNeedingAction data-state=loading><p class=home-kpi-label>조치 필요한 학생</p><strong class=home-kpi-value>…</strong><p class=home-kpi-detail>불러오는 중</p></article>
+        </div>
+        <div class=home-analysis-grid>
+          <section class=home-card aria-labelledby=adminHomeActionsTitle><h2 id=adminHomeActionsTitle>오늘 확인할 일</h2><p class=meta>남은 일이 있으면 눌러서 해당 화면으로 바로 이동합니다.</p><ol id=adminHomeActions class=home-actions></ol><p class=home-card-links><button type=button class="secondary small" data-admin-view=manage data-admin-target=students>학생별 학습상태 전체 보기</button></p></section>
+          <section class=home-card aria-labelledby=adminHomeStudentsTitle><h2 id=adminHomeStudentsTitle>학생 현황</h2><p id=adminHomeStudentsNote class=meta></p><dl id=adminHomeStudentCounts class=home-student-counts></dl></section>
+        </div>
+      </section><!-- /adminDashboard -->
+    <section id=todayOpsSection class="today-ops admin-view-panel" aria-labelledby=todayOpsTitle hidden>
       <div class=action-heading><div><p class=eyebrow>TODAY · ENTRANCE KIOSK</p><h3 id=todayOpsTitle>오늘 출결 현황</h3><p class=meta>입구 출석 태블릿·수동 처리·학부모 알림을 같은 대상 기준으로 집계합니다. 지난 날짜의 미처리 업무도 함께 표시합니다.</p></div><button id=todayOpsRefresh type=button class="secondary small">새로고침</button></div>
+      <div id=todayOpsViewSwitch class=view-switch role=tablist aria-label="오늘 출결 보기">
+        <button id=todayOpsViewMainTab type=button role=tab aria-selected=true aria-controls=todayOpsMainView>출결 현황</button>
+        <button id=todayOpsViewSettingsTab type=button role=tab aria-selected=false aria-controls=todayOpsSettingsView tabindex=-1>운영 설정</button>
+      </div>
+      <div id=todayOpsMainView role=tabpanel aria-labelledby=todayOpsViewMainTab>
       <p id=todayOpsNotice class=attendance-backend-notice role=status hidden>출석 태블릿·알림 DB 적용 전입니다. 기존 출결 기록은 아래에서 그대로 사용할 수 있습니다.</p>
       <p id=todayOpsError class=error role=alert></p>
       <p id=todayOpsResult role=status aria-live=polite></p>
-      <p id=todayOpsSecret class=today-ops-secret role=status aria-live=polite></p>
+      <div class=today-ops-code role=group aria-label="출석번호 확인 결과">
+        <p id=todayOpsSecret class=today-ops-secret role=status aria-live=polite></p>
+        <div class="attendance-actions today-ops-code-actions"><button id=todayOpsCodeCopy type=button class="secondary small" hidden>복사</button></div>
+      </div>
       <div id=todayOpsCounts class=today-ops-counts role=group aria-label="오늘 출결 집계"></div>
       <div id=todayOpsList class="cards attendance-cards today-ops-list" aria-live=polite></div>
       <p id=todayOpsEmpty class=meta hidden>선택한 항목에 해당하는 학생이 없습니다.</p>
@@ -78,21 +102,51 @@
         <div class=attendance-actions><button id=todayOpsDeviceAssignSubmit type=submit>배정</button><button id=todayOpsDeviceAssignCancel type=button class=secondary>취소</button></div>
       </form>
       <section id=todayOpsPlanPanel class="panel today-ops-plan" hidden aria-labelledby=todayOpsPlanTitle>
-        <h4 id=todayOpsPlanTitle>학습계획</h4>
-        <div id=todayOpsPlanCurrent></div>
-        <div id=todayOpsPlanDraft></div>
-        <div class=attendance-actions><button id=todayOpsPlanPublish type=button>최신 초안 발행(원장 확인)</button><button id=todayOpsPlanRegenerate type=button class=secondary>자동 초안 다시 만들기</button><button id=todayOpsPlanApprove type=button class=secondary>새 진도 시작 승인</button><button id=todayOpsPlanClose type=button class=secondary>닫기</button></div>
-        <section class=today-ops-progress aria-labelledby=todayOpsProgressTitle>
-          <h5 id=todayOpsProgressTitle>다음 진도</h5>
-          <div id=todayOpsProgressCurrent></div>
-          <form id=todayOpsProgressForm class=today-ops-progress-form novalidate><label>다음 진도 추가<input id=todayOpsProgressInput maxlength=200 autocomplete=off></label><button type=submit class=secondary>대기열에 추가</button></form>
-          <details id=todayOpsProgressMore><summary>이후 대기 진도</summary><ol id=todayOpsProgressList class=today-ops-plan-items></ol></details>
+        <div class=today-ops-plan-head><h4 id=todayOpsPlanTitle>학습계획</h4><button id=todayOpsPlanClose type=button class="secondary small">닫기</button></div>
+        <ol id=todayOpsPlanSteps class=today-ops-plan-steps>
+          <li class=today-ops-step>
+            <strong class=today-ops-step-title>1 다음 진도 입력(필요할 때)</strong>
+            <p class=meta>다음에 나갈 진도가 정해졌을 때만 적으세요. 비워 두면 자동 초안에 ‘다음 진도 확인’ 메모만 들어갑니다.</p>
+            <div id=todayOpsProgressCurrent></div>
+            <form id=todayOpsProgressForm class=today-ops-progress-form novalidate><label>다음 진도<input id=todayOpsProgressInput maxlength=200 autocomplete=off placeholder="예: 일차함수 그래프"></label><button type=submit class=secondary>다음 진도로 추가</button></form>
+            <p id=todayOpsProgressStatus class=today-ops-step-status role=status aria-live=polite></p>
+            <details id=todayOpsProgressMore><summary>이후 대기 진도</summary><ol id=todayOpsProgressList class=today-ops-plan-items></ol></details>
+          </li>
+          <li class=today-ops-step>
+            <strong class=today-ops-step-title>2 자동 초안 만들기</strong>
+            <p class=meta>현재 숙제·재풀이·이월은 자동 초안에 반영됩니다. 따로 입력하지 않아도 됩니다.</p>
+            <div class=attendance-actions><button id=todayOpsPlanRegenerate type=button>자동 초안 만들기</button></div>
+            <p id=todayOpsPlanGenerateStatus class=today-ops-step-status role=status aria-live=polite></p>
+          </li>
+          <li class=today-ops-step>
+            <strong class=today-ops-step-title>3 확인 후 학생에게 보여주기</strong>
+            <p class=meta>아래 초안 내용을 확인한 뒤 누르면 학생 화면에 표시됩니다. 누르기 전에는 학생에게 보이지 않습니다.</p>
+            <div id=todayOpsPlanDraft></div>
+            <div class=attendance-actions><button id=todayOpsPlanPublish type=button>학생에게 보여주기</button></div>
+            <p id=todayOpsPlanPublishStatus class=today-ops-step-status role=status aria-live=polite></p>
+          </li>
+        </ol>
+        <section class=today-ops-plan-published aria-labelledby=todayOpsPlanPublishedTitle>
+          <h5 id=todayOpsPlanPublishedTitle>지금 학생에게 보이는 계획</h5>
+          <div id=todayOpsPlanCurrent></div>
+          <div class=attendance-actions><button id=todayOpsPlanApprove type=button class=secondary>수업 확인 후 새 진도 시작</button></div>
+          <p id=todayOpsPlanApproveStatus class=today-ops-step-status role=status aria-live=polite></p>
         </section>
-        <details id=todayOpsPlanManual class=today-ops-setup><summary>초안 직접 작성</summary>
-          <label>새 초안 <span class=optional>(한 줄에 하나 · 숙제:/재풀이:/이월:/진도:/매쓰플랫:/메모:)</span><textarea id=todayOpsPlanLines maxlength=3000></textarea></label>
-          <div class=attendance-actions><button id=todayOpsPlanSave type=button class=secondary>초안 저장</button></div>
+        <details id=todayOpsPlanManual class=today-ops-setup><summary>고급: 항목 직접 추가</summary>
+          <p class=meta>자동 초안 대신 직접 만들 때만 씁니다. 종류를 고르고 내용을 적은 뒤 ‘추가’를 누르고, 목록을 확인한 다음 저장하세요.</p>
+          <div class=today-ops-manual-row>
+            <label>항목 종류<select id=todayOpsPlanItemType><option value=homework>숙제</option><option value=redo>재풀이</option><option value=carryover>이월</option><option value=auto_progress>진도</option><option value=mathflat>매쓰플랫</option><option value=note>메모</option></select></label>
+            <label>내용<input id=todayOpsPlanItemTitle maxlength=200 autocomplete=off></label>
+            <button id=todayOpsPlanItemAdd type=button class=secondary>추가</button>
+          </div>
+          <ol id=todayOpsPlanManualList class=today-ops-plan-items aria-label="추가한 항목"></ol>
+          <div class=attendance-actions><button id=todayOpsPlanSave type=button class=secondary>직접 만든 초안 저장</button></div>
+          <p id=todayOpsPlanManualStatus class=today-ops-step-status role=status aria-live=polite></p>
         </details>
       </section>
+      </div>
+      <div id=todayOpsSettingsView class=today-ops-settings role=tabpanel aria-labelledby=todayOpsViewSettingsTab hidden>
+      <p class=meta>정기 시간표, 임시·보강 수업, 출석 기기와 알림 템플릿처럼 자주 바꾸지 않는 설정입니다.</p>
       <details id=todayOpsSchedules class=today-ops-setup><summary>정기 시간표 (오늘·내일 수업 자동 생성)</summary>
         <p class=meta>요일·시각은 한국시간 기준입니다. 5분마다 오늘·내일 수업과 재원생 출결 예정이 자동으로 만들어집니다. 수정은 아직 만들어지지 않은 날짜부터 적용됩니다.</p>
         <ul id=todayOpsScheduleList class=today-ops-plan-items></ul>
@@ -128,9 +182,9 @@
         <section aria-labelledby=todayOpsDeviceListTitle><h4 id=todayOpsDeviceListTitle>등록된 기기</h4><ul id=todayOpsDeviceList class=today-ops-plan-items></ul><p id=todayOpsDeviceListEmpty class=meta hidden>등록된 기기가 없습니다.</p></section>
         <section aria-labelledby=todayOpsTemplatesTitle><h4 id=todayOpsTemplatesTitle>학부모 알림 템플릿 승인</h4><p class=meta>승인한 템플릿만 자동 발송 대기열에 들어갑니다. 실제 카카오 발송은 아직 연결되지 않았으며 테스트(dry-run)로만 처리됩니다.</p><ul id=todayOpsTemplates class=today-ops-plan-items></ul></section>
       </details>
+      </div>
     </section>
-  <section id=sessionPilotSection class="session-pilot-admin admin-task-panel" aria-labelledby=sessionPilotAdminTitle hidden>
-      <button type=button class="secondary admin-task-back" data-admin-task-back>오늘 할 일로 돌아가기</button>
+  <section id=sessionPilotSection class="session-pilot-admin admin-view-panel" aria-labelledby=sessionPilotAdminTitle hidden>
       <div class=action-heading><div><p class=eyebrow>PILOT · 2 WEEKS</p><h3 id=sessionPilotAdminTitle>오늘 수업 입력</h3><p class=meta>학생 수업 체크(시범 운영, 기본 꺼짐)를 개입 우선순위대로 보여 줍니다. 이 기록은 학습계획 완료 확인·새 진도 승인을 대신하지 않습니다.</p></div><button id=sessionPilotRefresh type=button class="secondary small">새로고침</button></div>
       <details id=sessionPilotSettings class=today-ops-setup><summary>수업 체크 시범 운영 설정</summary>
         <label class=session-pilot-toggle><input id=sessionPilotEnabled type=checkbox role=switch aria-describedby=sessionPilotToggleHelp><span>수업 체크 시범 운영</span></label>
@@ -186,15 +240,6 @@
       </div>
       <details id=sessionPilotMetricsPanel class=today-ops-setup><summary>시범 지표 (최근 14일 · 집계만)</summary><dl id=sessionPilotMetrics class=session-pilot-metrics></dl><p class=meta>학생 이름·번호 없이 집계 수치만 표시합니다.</p></details>
     </section>
-  <section id=adminLearningPanel class=admin-task-panel aria-label="과제·질문 처리" hidden>
-      <button type=button class="secondary admin-task-back" data-admin-task-back>오늘 할 일로 돌아가기</button>
-  <section class="workspace-header"><div><p class="portal-kicker">TODAY'S WORKSPACE</p><h1>오늘 확인할 학생</h1><p>검토할 제출과 후속 조치가 필요한 학생을 한눈에 확인합니다.</p></div><div class="admin-stats"><button id=statPrincipalCheck type=button class=admin-stat><span id=principalCheckCount>0</span><small>원장 확인 필요</small></button><button id=statSubmitted type=button class=admin-stat><span id=queueCount>0</span><small>검토 대기</small></button><button id=statRevision type=button class=admin-stat><span id=revisionCount>0</span><small>수정 대기</small></button><button id=statOverdue type=button class=admin-stat><span id=overdueCount>0</span><small>미제출 지연</small></button><button id=statQuestions type=button class=admin-stat><span id=questionCount>0</span><small>질문 미답변</small></button></div></section>
-  <section id=adminTodayFlow class=admin-today-flow aria-labelledby=adminTodayFlowTitle><div><p class=eyebrow>ONE-TAP ROUTINE</p><h2 id=adminTodayFlowTitle>오늘 운영 동선</h2><p class=meta>수업 전에는 이 순서대로만 눌러도 필요한 화면으로 이동합니다.</p></div><div class=today-flow-grid><button id=todayFlowReview type=button class=today-flow-card><span>1. 제출 검토</span><strong id=todayFlowReviewCount>0건</strong><small>가장 오래된 제출부터 처리</small></button><button id=todayFlowManage type=button class=today-flow-card><span>2. 학생별 상태</span><strong id=todayFlowManageCount>후속 0건 · 학생 0명</strong><small>수정·미제출·원장확인 묶어보기</small></button><button id=todayFlowQuestions type=button class=today-flow-card><span>3. 질문 답변</span><strong id=todayFlowQuestionsCount>0건</strong><small>미답변 질문만 먼저 확인</small></button></div></section>
-  </section>
-      </section>
-  <nav id=adminQuickTabs class=tabs aria-label="관리자 업무 선택" hidden><button id=tabReview type=button class=tab aria-pressed=false><span aria-hidden=true>01</span>과제 검토</button><button id=tabManage type=button class=tab aria-pressed=false><span aria-hidden=true>02</span>학생별 상태</button><button id=tabQuestions type=button class=tab aria-pressed=false><span aria-hidden=true>03</span>학생 질문</button></nav>
-  <p id=adminError class=error role=alert></p>
-
   <section id=calendarSection class=operations-surface hidden>
     <div class=operations-notice><strong>공식 학사일정 확인본</strong><span>2026년 학교 일정과 2027년 공개분을 표시합니다. 2027학년도 미발표 일정은 추정하지 않았으며, 업무 일정 입력은 아직 저장되지 않습니다.</span></div>
     <div class=operations-split>
@@ -274,25 +319,34 @@
   </section><!-- /admissionsSection -->
 
   <section id=consultationScheduleSection class="operations-surface schedule-planner" hidden aria-labelledby=schedulePlannerTitle>
-    <p class=operations-notice><strong>정원 판단 기록</strong><span>상담 후 가능한 학습시간을 학원 전체 동시 정원(6명)으로 검토합니다. 이 화면은 기존 수강·고정 반 시간표를 자동 변경하지 않습니다.</span></p>
+    <p class=operations-notice><strong>정원 판단 기록</strong><span>학생 이름과 시작시간만 고르면 평일 120분 · 토요일 180분으로 자동 계산합니다. 학원 전체 동시 정원(6명)은 저장할 때 서버가 최종 확인하며, 기존 수강·고정 반 시간표는 바꾸지 않습니다.</span></p>
     <p id=scheduleError class=error role=alert></p><p id=scheduleResult class=student-registry-message role=status aria-live=polite></p>
-    <section class=operations-board aria-labelledby=schedulePlannerTitle>
-      <div class=operations-toolbar><div><p class=eyebrow>WEEKLY CAPACITY</p><h2 id=schedulePlannerTitle>주간 학습시간 현황</h2><p class=meta>확정 / 상담·체험 / 잔여 / 과정 구성을 30분 단위로 표시합니다. 선택 중인 학생 시간은 파란색 테두리로 강조됩니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button></div>
+    <section class="schedule-card schedule-students" aria-labelledby=scheduleStudentsTitle>
+      <div class=schedule-card-head><div><p class=eyebrow>STEP 1</p><h2 id=scheduleStudentsTitle>학생 선택</h2><p class=meta>이름을 누른 뒤 시작 시간을 누르세요. 이름을 시간표 칸으로 끌어다 놓아도 됩니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button></div>
+      <div id=scheduleStudentChips class=schedule-chips role=group aria-label="상담 완료 학생"></div>
+      <p id=scheduleStudentsEmpty class=meta hidden>시간을 배정할 상담 완료 학생이 없습니다.</p>
+      <fieldset class=schedule-mode><legend>관리 방식</legend>
+        <label class=schedule-mode-option><input id=scheduleModeBasic type=radio name=scheduleMode value=basic checked><span><strong>기본</strong><small>평일 3일 × 120분</small></span></label>
+        <label class=schedule-mode-option><input id=scheduleModeIntensive type=radio name=scheduleMode value=intensive><span><strong>집중</strong><small>평일 2일 × 120분 + 토 180분</small></span></label>
+      </fieldset>
+      <p id=scheduleDraftStatus class=schedule-draft-status role=status aria-live=polite>학생 이름을 먼저 선택하세요.</p>
+    </section>
+    <section class="operations-board schedule-board" aria-labelledby=schedulePlannerTitle>
+      <div class=operations-toolbar><div><p class=eyebrow>STEP 2 · WEEKLY CAPACITY</p><h2 id=schedulePlannerTitle>시작 시간 선택</h2><p class=meta>칸의 숫자는 자동 수업 구간 전체에서 가장 적은 잔여 자리입니다. 평일 20:30 이후, 토요일 17:30 이후 시작은 운영 종료 시각을 넘어 선택할 수 없습니다.</p></div><p class=schedule-legend aria-hidden=true><span class=schedule-legend-start>선택한 시작</span><span class=schedule-legend-continuation>수업 중</span></p></div>
       <div class=schedule-table-scroll><table id=scheduleWeeklyTable class=schedule-weekly-table><thead><tr><th scope=col>시간</th><th scope=col>월</th><th scope=col>화</th><th scope=col>수</th><th scope=col>목</th><th scope=col>금</th><th scope=col>토</th></tr></thead><tbody id=scheduleWeeklyBody></tbody></table></div>
     </section>
-    <section class="operations-form-panel schedule-planner-form-panel" aria-labelledby=scheduleFormTitle>
-      <div><p class=eyebrow>AFTER CONSULTATION</p><h2 id=scheduleFormTitle>상담 학생 시간 배정</h2><p>상담 목록에서 학생을 먼저 선택하세요. 이름과 학년은 다시 입력하지 않습니다.</p></div>
-      <label>상담 학생<select id=scheduleInquiry><option value="">상담 완료 학생 선택</option></select></label>
-      <form id=scheduleAssignmentForm hidden novalidate>
+    <section id=scheduleConfirm class="operations-form-panel schedule-confirm" hidden aria-labelledby=scheduleConfirmTitle>
+      <div><p class=eyebrow>STEP 3</p><h2 id=scheduleConfirmTitle>저장 전 확인</h2><p class=meta>저장하기 전까지는 기존에 저장된 일정이 그대로 유지됩니다.</p></div>
+      <dl class=schedule-confirm-list>
+        <div><dt>학생</dt><dd id=scheduleConfirmStudent></dd></div>
+        <div><dt>관리 방식</dt><dd id=scheduleConfirmMode></dd></div>
+        <div><dt>요일별 자동 구간</dt><dd id=scheduleConfirmSlots><ol id=scheduleSelectedSummary class=schedule-selected-summary></ol></dd></div>
+      </dl>
+      <form id=scheduleAssignmentForm novalidate>
         <div class=form-two><label>과정<input id=scheduleCourse maxlength=120 required autocomplete=off></label><label>단원<input id=scheduleUnit maxlength=200 required autocomplete=off></label></div>
-        <div class=form-two><label>관리 방식<select id=scheduleMode><option value=basic>기본 · 평일 3일 × 120분</option><option value=intensive>집중 · 평일 2일 × 120분 + 토 180분</option></select></label><label>상태<select id=scheduleStatus><option value=consulting>상담중</option><option value=trial>체험예약</option><option value=confirmed>등록확정</option><option value=paused>휴원</option><option value=ended>종료</option></select></label></div>
-        <fieldset class=schedule-slot-fields><legend>주간 시간</legend>
-          <div class=form-two><label>요일 1<select data-slot-weekday><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>요일 1 시작<input data-slot-time type=time step=1800 value=15:00></label></div>
-          <div class=form-two><label>요일 2<select data-slot-weekday><option value=1>월</option><option value=2>화</option><option value=3 selected>수</option><option value=4>목</option><option value=5>금</option><option value=6>토</option></select></label><label>요일 2 시작<input data-slot-time type=time step=1800 value=17:00></label></div>
-          <div class=form-two><label>요일 3<select data-slot-weekday><option value=1>월</option><option value=2>화</option><option value=3>수</option><option value=4>목</option><option value=5 selected>금</option><option value=6>토</option></select></label><label>요일 3 시작<input data-slot-time type=time step=1800 value=20:00></label></div>
-        </fieldset>
-        <label class=check><input id=scheduleMixReviewed type=checkbox> 이번 저장 전에 현재 시간대의 정원과 과정 구성을 직접 확인했습니다.</label>
-        <button id=scheduleSave type=submit>학습시간 배정 저장</button>
+        <label>상태<select id=scheduleStatus><option value=consulting>상담중</option><option value=trial>체험예약</option><option value=confirmed>등록확정</option><option value=paused>휴원</option><option value=ended>종료</option></select></label>
+        <label class=check><input id=scheduleMixReviewed type=checkbox> 이번 저장 전에 선택한 시간대의 정원과 과정 구성을 직접 확인했습니다.</label>
+        <button id=scheduleSave type=submit disabled>학습시간 배정 저장</button>
       </form>
     </section>
   </section><!-- /consultationScheduleSection -->
@@ -310,8 +364,8 @@
         <div><p class=eyebrow>STUDENT DETAIL</p><h2 id=studentRegistryDetailName>학생 상세</h2><span id=studentRegistryTestBadge class=student-test-badge></span><p>학생 운영대장과 로그인 계정은 분리합니다.</p></div>
         <section id=studentRegistryAttendanceCode class=student-attendance-code hidden aria-labelledby=studentRegistryAttendanceCodeTitle>
           <h3 id=studentRegistryAttendanceCodeTitle>입구 출석번호</h3>
-          <p class=prototype-help>등원·하원 키오스크용 6자리 번호입니다. 학습 태블릿 로그인(전화번호+PIN)과는 별개입니다. 현재 번호는 이 학생 상세에서만 확인할 수 있고, 새로 발급하면 이전 번호는 즉시 폐기됩니다.</p>
-          <button id=studentRegistryIssueCode type=button class="secondary small">출석번호 발급 · 재발급</button>
+          <p class=prototype-help>등원·하원 키오스크용 6자리 번호입니다. 학습 태블릿 로그인(전화번호+PIN)과는 별개입니다. 학생이 번호를 잊으면 여기나 ‘오늘 출결 현황’의 ‘출석번호 확인’으로 현재 번호를 확인해 알려 주세요. 예전 방식 번호는 계속 작동하지만 표시할 수 없습니다. 관리자 상세의 새 번호 발급·변경은 서버의 안전한 발급 기능이 준비될 때까지 사용할 수 없습니다. 첫 번호는 학생 등록 때 한 번만 자동 발급됩니다.</p>
+          <div class=attendance-actions><button id=studentRegistryCopyCode type=button class="secondary small" hidden>번호 복사</button></div>
           <p id=studentRegistryCodeSecret class=today-ops-secret role=status aria-live=polite></p>
         </section>
         <section id=studentIndividualSchedule class=student-individual-schedule hidden aria-labelledby=studentIndividualScheduleTitle>
@@ -372,29 +426,7 @@
         </details>
       </aside>
     </div>
-  </section>
-
-  <section id=withdrawalsSection class=operations-surface hidden>
-    <div class=operations-notice><strong>화면 시안 · 저장 안 됨</strong><span>학생을 삭제하지 않고 휴원·퇴원·복학 이력을 보존하는 구조입니다.</span></div>
-    <div class=operations-split operations-split-wide>
-      <section class=operations-board aria-labelledby=withdrawalBoardTitle>
-        <div class=operations-toolbar><div><p class=eyebrow>STUDENT LIFECYCLE</p><h2 id=withdrawalBoardTitle>퇴원·휴원 대장</h2></div><div class=operations-toolbar-actions><input type=search aria-label="퇴원 학생 검색" placeholder="학생 이름 검색"><select aria-label="퇴원 유형"><option>전체 유형</option><option>퇴원</option><option>휴원</option><option>복학 예정</option></select></div></div>
-        <div class=operations-table-wrap><table class=operations-table><thead><tr><th>학생명</th><th>등록일</th><th>마지막 수업일</th><th>퇴원·휴원일</th><th>재원기간</th><th>사유</th><th>복학 여부</th></tr></thead><tbody><tr class=operations-empty-row><td colspan=7><div class=empty-symbol>↪</div><strong>퇴원·휴원 기록이 없습니다.</strong><span>상태 변경 이력이 생기면 삭제 없이 누적됩니다.</span></td></tr></tbody></table></div>
-      </section>
-      <aside class=operations-form-panel>
-        <div><p class=eyebrow>LIFECYCLE RECORD</p><h2>퇴원·휴원 기록</h2><p>처리 결과와 재연락 기준을 함께 남깁니다.</p></div>
-        <form>
-          <label>학생명<select><option>학생 선택</option></select></label>
-          <div class=form-two><label>처리 유형<select><option>퇴원</option><option>휴원</option></select></label><label>퇴원·휴원일<input type=date></label></div>
-          <div class=form-two><label>등록일<input type=date disabled></label><label>마지막 수업일<input type=date></label></div>
-          <label>사유<select><option>사유 선택</option><option>이사·거리</option><option>시간표</option><option>학습 방식</option><option>성적·만족도</option><option>비용</option><option>기타</option></select></label>
-          <label>상담 기록<textarea maxlength=1500 placeholder="확인한 사실과 안내 내용"></textarea></label>
-          <div class=form-two><label>복학 여부<select><option>미정</option><option>복학 예정</option><option>복학 의사 없음</option></select></label><label>재연락 예정일<input type=date></label></div>
-          <button type=button disabled>DB 연결 후 저장</button><p class=prototype-help>재원기간은 등록일과 처리일에서 자동 계산합니다.</p>
-        </form>
-      </aside>
-    </div>
-  </section>
+  </section><!-- /studentsSection -->
 
   <section id=reviewSection class=review-layout>
     <aside class=queue-pane><div class="queue-toolbar"><div><p class=eyebrow>REVIEW QUEUE</p><h2>대기열</h2></div><span class=queue-order>오래된 순</span></div><p class=meta>학생을 선택하면 답안과 피드백 입력창이 함께 열립니다.</p><div id=queue class=queue></div><div id=queueEmpty class=empty-state hidden><img class=empty-illustration src=/portal/empty-state.svg alt=""><h3>검토가 모두 끝났습니다.</h3><p>새 제출이 들어오면 여기에 표시됩니다.</p></div></aside>
@@ -430,6 +462,7 @@
   <section id=questionsSection hidden><div class=section-heading><p class="portal-kicker">STUDENT QUESTIONS</p><h2>학생 질문</h2><p>사진 없이 남긴 질문에 답하거나 정리합니다. 상태 변경은 서버 함수로만 처리됩니다.</p><div class=workflow-filter-bar><div class=tabs aria-label="질문 상태 선택"><button id=questionShowOpen type=button class=tab aria-pressed=true>미답변</button><button id=questionShowAnswered type=button class=tab aria-pressed=false>답변 완료</button></div><span id=questionFilterStatus class=meta>전체 학생 질문을 표시합니다.</span><button id=questionFilterClear type=button class="secondary small" hidden>필터 해제</button></div></div><p id=questionsError class=error role=alert></p><div id=questionsList class=cards></div><div id=questionsEmpty class=empty-state hidden><h3>답변을 기다리는 질문이 없습니다.</h3><p>학생이 새 질문을 남기면 여기에 표시됩니다.</p></div></section>
 
   <section id=manageSection hidden><div id=manageToolsHeading class=section-heading><p class="portal-kicker">ACADEMY OPERATIONS</p><h2>계정과 과제 관리</h2><p>반복 업무는 짧게 처리하고, 전체 이력은 아래에서 확인합니다.</p><a id=mathflatTeacherLink class=mathflat-teacher-link href="https://teacher.mathflat.com" target=_blank rel="noopener noreferrer">매쓰플랫 선생님용 열기</a></div><section id=actionSection class=action-section tabindex=-1><div class=action-heading><div><p class=eyebrow>ACTION REQUIRED</p><h3>오늘 후속 확인</h3><p id=actionFilterStatus class=meta>원장 확인 필요, 수정 대기, 미제출 지연을 조치 순서대로 표시합니다.</p><strong id=actionSummaryCount class=action-summary-count aria-live=polite>후속 확인 집계 중</strong></div><div class=manage-panel-actions><button id=actionShowAll type=button class="secondary small">전체 보기</button><button type=button class="secondary small" data-admin-dismiss-view=dashboard aria-label="오늘 후속 확인 닫기">닫기</button></div></div><div id=actionItems class="cards action-items" aria-live=polite aria-describedby=actionSummaryCount></div><div id=actionEmpty class=empty-state hidden><h3>후속 확인이 필요한 과제가 없습니다.</h3><p>새 수정 요청이나 미제출 지연이 생기면 여기에 표시됩니다.</p></div></section><section id=studentStatusSection class=student-status-section><div class=action-heading><div><p class=eyebrow>STUDENT STATUS</p><h3>학생별 현재 상태</h3><p class=meta>처리가 필요한 학생만 묶어서 보여줍니다.</p><strong id=studentStatusSummaryCount class=student-status-count aria-live=polite>조치 학생 집계 중</strong><p class="student-status-legend" aria-label="우선순위 색상 안내"><span>원장확인 우선</span><span>검토/수정 확인</span><span>질문 답변 필요</span></p></div><button type=button class="secondary small" data-admin-dismiss-view=dashboard aria-label="학생별 현재 상태 닫기">닫기</button></div><div id=studentStatusItems class="cards student-status-items" aria-live=polite aria-describedby=studentStatusSummaryCount></div><div id=studentStatusEmpty class=empty-state hidden><h3>현재 조치가 필요한 학생이 없습니다.</h3><p>검토·수정·미제출 항목이 생기면 여기에 표시됩니다.</p></div></section><details id=adminTools class="admin-tools"><summary><span>운영 도구</span><small>계정 발급과 과제 등록은 필요할 때만 펼쳐서 사용합니다.</small></summary><div class=manage-grid><section><h3>새 계정 발급</h3><form id=accountForm class=panel><label>이름<input name=name maxlength=40 required></label><label>전화번호<input name=phone required></label><label>초기 PIN (숫자 6자리)<input name=pin inputmode=numeric minlength=6 maxlength=6 required></label><label>역할<select name=role><option value=student>학생</option><option value=admin>관리자</option></select></label><button>계정 발급</button><p id=accountResult role=status></p></form></section><section><h3>과제 만들기</h3><form id=assignmentForm class=panel><label>학생<select id=assignmentStudent name=student_id required></select></label><label>제목<input name=title maxlength=120 required></label><label>설명<textarea name=description></textarea></label><fieldset id=mathflatAssignmentBlock class=mathflat-assignment-block><legend>매쓰플랫 안내</legend><label>단원<input name=mathflat_unit maxlength=80 placeholder="예: 일차방정식 활용"></label><label>범위<input name=mathflat_range maxlength=120 placeholder="예: 3번~18번"></label><label>메모<textarea name=mathflat_note maxlength=300 placeholder="예: 틀린 문제는 별표하고 질문하세요."></textarea></label><p id=mathflatAssignmentPreview class=mathflat-assignment-preview role=status>학생 화면 카드: 매쓰플랫 안내를 입력하면 여기에 미리 보여요.</p></fieldset><label>마감 (선택)<input name=due_at type=datetime-local></label><label>비공개 첨부 (선택)<input name=attachment type=file accept=".pdf,image/jpeg,image/png,image/webp"></label><button>과제 등록</button><p id=assignmentResult role=status></p></form></section></div></details><details id=userListPanel class="admin-long-list"><summary><span>전체 사용자 목록</span><strong id=userListSummaryCount>사용자 불러오는 중</strong><small>이름·역할·상태만 빠르게 확인할 때 펼칩니다.</small></summary><div class=section-heading><p class=eyebrow>MEMBERS</p><h3>사용자 목록</h3></div><div id=users class="cards compact-admin-cards user-list-cards"></div></details><details id=workflowHistoryPanel class="admin-long-list"><summary><span>과제·제출 목록</span><strong id=workflowHistorySummaryCount>기록 불러오는 중</strong><small>최근 50개씩, 상태 배지와 제출 차수 중심으로 확인합니다.</small></summary><div class=section-heading><p class=eyebrow>HISTORY</p><h3>전체 과제·제출 현황</h3><p class=meta>지난 기록은 접어서 보관합니다. 필요한 과제만 열어 제출 이력과 원장 내부 메모를 확인하세요.</p><div class=workflow-filter-bar><span id=workflowFilterStatus class=meta>전체 학생 기록을 표시합니다.</span><button id=workflowFilterClear type=button class="secondary small" hidden>필터 해제</button></div></div><div id=workflows class="cards compact-admin-cards workflow-history-cards"></div><div id=workflowEmpty class=empty-state hidden><h3>과제 없음</h3><p>등록된 과제가 생기면 여기에 표시됩니다.</p></div><div class=pager><button id=workflowPrev type=button class=secondary>이전</button><span id=workflowPageStatus class=meta aria-live=polite></span><button id=workflowNext type=button class=secondary>다음</button></div></details></section>
+      </div><!-- /adminViews -->
     </div>
   </div>
 </section>

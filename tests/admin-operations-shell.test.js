@@ -56,10 +56,10 @@ describe('academy operations shell', () => {
     expect(admin).toContain('id=adminStudentSearchForm');
     expect(admin).toContain('id=adminStudentSearch');
     expect(admin).toContain('placeholder="학생 이름 검색"');
-    expect(admin).toContain('오늘 할 일');
-    expect(admin).toContain('학생 관리');
+    expect(admin).toContain('전체 지표');
+    expect(admin).toContain('학생 명단');
     expect(admin).toContain('계정 관리');
-    expect(admin).toContain('과제·제출·재풀이');
+    expect(admin).toContain('과제·제출');
     expect(admin).toContain('제출 검토');
     expect(admin).toContain('질문');
     expect(css).toContain("font-family:'IBM Plex Sans KR'");
@@ -70,8 +70,9 @@ describe('academy operations shell', () => {
     expect(css).toContain('background:#f3f6fa');
     expect(css).toMatch(/[.]admin-shell\{[^}]*grid-template-columns:248px minmax\(0,1fr\)/);
     expect(css).toMatch(/[.]academy-topbar\{[^}]*background:#fff/);
-    expect(css).toMatch(/[.]admin-authenticated [.]admin-sidebar\{[^}]*background:#fff/);
-    expect(css).toMatch(/[.]admin-authenticated [.]admin-sidebar-nav button\[aria-current=page\]\{[^}]*background:#e0f2fe;[^}]*color:#075985/);
+    // Phase B mockup tokens: dark navy sidebar, #13254D active item with sky accent.
+    expect(css).toMatch(/[.]admin-authenticated [.]admin-sidebar\{[^}]*background:#0a1530/);
+    expect(css).toMatch(/[.]admin-authenticated [.]admin-sidebar-nav button\[aria-current=page\]\{[^}]*background:#13254d;[^}]*color:#7dd3fc/);
   });
 
   it('ships the reference-like information architecture without fake operational metrics', () => {
@@ -81,12 +82,12 @@ describe('academy operations shell', () => {
     expect(admin).toContain('id=adminShell');
     expect(admin).toContain('class=admin-sidebar');
     expect(admin).toContain('id=adminSidebar');
-    expect(admin).toContain('학원 운영');
-    expect(admin).toContain('학생 운영');
+    expect(admin).toContain('<p>홈</p>');
+    expect(admin).toContain('<p>오늘</p>');
     expect(admin).not.toContain('준비 중');
-    expect(admin).toContain('업무 캘린더');
-    expect(admin).toContain('학생 관리');
-    expect(admin).toContain('퇴원 관리');
+    expect(admin).toContain('학교 일정');
+    expect(admin).toContain('학생 명단');
+    expect(admin).not.toContain('퇴원 관리');
     expect(admin).not.toContain('출결 관리');
     expect(admin).not.toContain('상담·등록');
     expect(admin).not.toContain('교재 관리');
@@ -100,7 +101,7 @@ describe('academy operations shell', () => {
     expect(admin).not.toContain('재원생 96');
     expect(css).toContain('.admin-shell');
     expect(css).toContain('.admin-sidebar');
-    expect(css).toContain('@media(max-width:900px)');
+    expect(css).toContain('@media(max-width:1023px)');
     expect(css).toMatch(/@media\(max-width:640px\)[\s\S]*[.]admin-stats\{[^}]*width:100%;[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
     expect(css).toMatch(/@media\(max-width:640px\)[\s\S]*[.]admin-stat\{[^}]*min-width:0/);
   });
@@ -121,7 +122,8 @@ describe('academy operations shell', () => {
     expect(adminJs).toContain('await openReview(next, followUpNavigation)');
     expect(adminJs).toMatch(/function setWorkflowStudentFilter[\s\S]*const navigation = adminNavigationGate[.]begin\(\);[\s\S]*if \(!adminNavigationGate[.]isLatest\(navigation\)\) return;/);
     expect(adminJs).toContain("await switchTab('dashboard')");
-    expect(adminJs).toContain("byId('adminQuickTabs').hidden = !learningWorkflow");
+    // The sidebar is the only menu: no duplicate quick tabs for review/manage/questions.
+    expect(adminJs).not.toContain('adminQuickTabs');
   });
 
   it('shows exactly one operational view and marks its navigation item active', () => {
@@ -136,9 +138,9 @@ describe('academy operations shell', () => {
     expect(document.getElementById('questionsSection').hidden).toBe(true);
     expect(document.querySelector('[data-admin-view="manage"]').getAttribute('aria-current')).toBe('page');
     expect(document.querySelector('[data-admin-view="review"]').hasAttribute('aria-current')).toBe(false);
-    expect(document.getElementById('adminCrumbGroup').textContent).toBe('운영');
-    expect(document.getElementById('adminCrumbTitle').textContent).toBe('오늘 후속 확인');
-    expect(document.getElementById('adminViewTitle').textContent).toBe('오늘 후속 확인');
+    expect(document.getElementById('adminCrumbGroup').textContent).toBe('수업·학습');
+    expect(document.getElementById('adminCrumbTitle').textContent).toBe('후속 확인');
+    expect(document.getElementById('adminViewTitle').textContent).toBe('후속 확인');
     expect(document.getElementById('adminViewDescription').textContent).toContain('실제 과제 상태');
     expect(document.getElementById('actionSection').hidden).toBe(false);
     expect(document.getElementById('studentStatusSection').hidden).toBe(true);
@@ -275,18 +277,18 @@ describe('academy operations shell', () => {
     expect(document.getElementById('manageUsers').getAttribute('aria-current')).toBe('page');
     expect(document.getElementById('manageWorkflows').hasAttribute('aria-current')).toBe(false);
     expect(document.getElementById('adminCrumbGroup').textContent).toBe('학생');
-    expect(document.getElementById('adminCrumbTitle').textContent).toBe('학생·사용자');
+    expect(document.getElementById('adminCrumbTitle').textContent).toBe('계정 관리');
   });
 
-  it('marks only the selected reference-style management destination as current', () => {
+  it('highlights 후속 확인 for the student-status view, which has no sidebar entry of its own', () => {
     const dom = shellDom();
     const document = dom.window.document;
 
     activateAdminView(document, 'manage', 'students');
 
     expect(document.querySelectorAll('[data-admin-view][aria-current="page"]')).toHaveLength(1);
-    expect(document.getElementById('manageStudents').getAttribute('aria-current')).toBe('page');
-    expect(document.getElementById('manageRoot').hasAttribute('aria-current')).toBe(false);
+    expect(document.getElementById('manageRoot').getAttribute('aria-current')).toBe('page');
+    expect(document.getElementById('manageStudents').hasAttribute('aria-current')).toBe(false);
     expect(document.getElementById('adminCrumbTitle').textContent).toBe('학생별 학습상태');
   });
 
@@ -296,8 +298,8 @@ describe('academy operations shell', () => {
 
     activateAdminView(document, 'manage', 'workflows');
 
-    expect(document.getElementById('adminCrumbGroup').textContent).toBe('학습관리');
-    expect(document.getElementById('adminCrumbTitle').textContent).toBe('과제·제출·재풀이');
+    expect(document.getElementById('adminCrumbGroup').textContent).toBe('수업·학습');
+    expect(document.getElementById('adminCrumbTitle').textContent).toBe('과제·제출');
     expect(document.getElementById('adminViewDescription').textContent).toContain('실제 배정과 제출 이력');
   });
 

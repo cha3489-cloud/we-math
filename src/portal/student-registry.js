@@ -1,4 +1,5 @@
 import { loadPersistentStudentRegistry } from './student-registry-repository.js';
+import { ISSUANCE_UNAVAILABLE_COPY } from './attendance-code.js';
 
 const TEST_DATA_NOTICE = '가상 테스트 학생 · 실제 학생/보호자 정보가 아닙니다.';
 
@@ -105,8 +106,17 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   const scheduleView = options.scheduleView || null;
   const editPanel = document.getElementById('studentRegistryEditPanel');
   const codeSection = document.getElementById('studentRegistryAttendanceCode');
-  const issueCodeButton = document.getElementById('studentRegistryIssueCode');
   const codeSecret = document.getElementById('studentRegistryCodeSecret');
+  const copyCodeButton = document.getElementById('studentRegistryCopyCode');
+  // The detail is read/copy only. Without server request-id idempotency, a lost rotation response
+  // followed by a read of the old number could re-enable rotation while the first request still runs,
+  // so the detail has no issue/rotate/convert control or listener at all. The issuer is used solely
+  // for the single automatic first issuance right after registration.
+  const DETAIL_ISSUANCE_UNAVAILABLE_COPY = '관리자 상세의 새 번호 발급·변경은 서버의 안전한 발급 기능이 준비될 때까지 사용할 수 없습니다.';
+  const copyText = typeof options.copyText === 'function' ? options.copyText : (value) => {
+    const clipboard = document.defaultView?.navigator?.clipboard;
+    return typeof clipboard?.writeText === 'function' ? clipboard.writeText(value) : Promise.reject(new Error('clipboard unavailable'));
+  };
   const search = document.getElementById('studentRegistrySearch');
   const statusFilter = document.getElementById('studentRegistryStatus');
   const count = document.getElementById('studentRegistryCount');
@@ -133,8 +143,10 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     loadGeneration: 0,
     orphanSecret: false,
     secretEpoch: 0,
-    issueEpoch: 0,
-    pendingIssueStudentId: null,
+    // Student whose registration issue request was sent but not confirmed (lost/malformed response).
+    // Holds no secret, so it survives clearSecret; only a proven current-number read clears it.
+    unconfirmedIssueStudentId: null,
+    currentCode: null,
   };
 
   const setFixtureMode = (copy = '홍길동1·2·3은 기능 검증용 가상 학생입니다. 실제 정보가 아니며 새로고침하면 초기화됩니다.') => {
@@ -154,39 +166,72 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   };
 
   // Attendance numbers are rendered only in the dedicated detail container and are synchronously
-  // cleared on every navigation/selection change. secretEpoch invalidates reads; issueEpoch retires
-  // issuance only at real intent boundaries, while a same-student reopen keeps its pending commit.
-  const clearCodeSecret = ({ retireIssue = true } = {}) => {
+  // cleared on every navigation/selection change; secretEpoch invalidates reads and copy reports.
+  // state.currentCode is the proven retrievable number on screen; copy exists only with it.
+  const setCodeControls = (code = null) => {
+    state.currentCode = code;
+    if (copyCodeButton) copyCodeButton.hidden = code === null;
+  };
+  const clearCodeSecret = () => {
     state.secretEpoch += 1;
-    if (retireIssue) {
-      state.issueEpoch += 1;
-      state.pendingIssueStudentId = null;
-    }
     if (codeSecret) codeSecret.textContent = '';
+    setCodeControls();
     state.orphanSecret = false;
   };
   const showIssuedCode = (student, code) => {
     if (!codeSecret) return false;
     codeSecret.textContent = `${student?.name || '학생'} 출석번호: ${code} · 학생에게 직접 전달하세요. 학생 상세를 다시 열어 확인할 수 있습니다.`;
+    setCodeControls(code);
     return true;
   };
+  const CODE_LOAD_FAILED_COPY = '현재 출석번호를 불러오지 못했습니다. 잠시 후 상세를 다시 열어 주세요.';
+  const CODE_LOAD_FAILED_UNCONFIRMED_COPY = '현재 출석번호를 불러오지 못했습니다. 직전 발급 결과가 아직 확인되지 않았으니 새로 발급하지 마세요. 잠시 후 상세를 다시 열어 주세요.';
+  // Issuance has no request-id idempotency: a lost or malformed response may hide a committed rotation.
+  const ISSUE_UNCONFIRMED_COPY = '발급 결과를 확인할 수 없습니다. 번호가 바뀌었을 수 있으니 현재 번호를 다시 확인해 주세요.';
+  const isSixDigits = (value) => typeof value === 'string' && /^\d{6}$/.test(value);
+  const validIssued = (issued) => Boolean(issued) && typeof issued === 'object' && isSixDigits(issued.code);
+  // A reader result that proves the server state (and so reconciles an unconfirmed issuance).
+  const provesCodeState = (result) => {
+    const kind = result && typeof result === 'object' ? result.state : null;
+    return kind === 'none' || kind === 'legacy_unavailable' || (kind === 'retrievable' && isSixDigits(result.code));
+  };
+  const loadFailedCopy = (student) => (state.unconfirmedIssueStudentId === student?.id ? CODE_LOAD_FAILED_UNCONFIRMED_COPY : CODE_LOAD_FAILED_COPY);
+  // Fail closed: only the three known reader states are rendered; anything else (unknown state,
+  // malformed code, non-object) shows a generic failure with no number and no copy. Every state is
+  // read-only: the detail never issues, rotates or converts until safe server issuance exists.
   const showCurrentCode = (student, result) => {
     if (!codeSecret) return false;
-    if (result.state === 'legacy_unavailable') {
-      codeSecret.textContent = `${student?.name || '학생'}의 기존 출석번호는 현재 표시할 수 없습니다. 기존 번호는 계속 사용할 수 있으며, 번호 확인이 필요하면 재발급하세요.`;
-    } else if (result.state === 'retrievable') {
-      codeSecret.textContent = `${student?.name || '학생'} 현재 출석번호: ${result.code}`;
+    const kind = result && typeof result === 'object' ? result.state : null;
+    if (kind === 'retrievable' && isSixDigits(result.code)) {
+      codeSecret.textContent = `${student?.name || '학생'} 현재 출석번호: ${result.code} · ${DETAIL_ISSUANCE_UNAVAILABLE_COPY}`;
+      setCodeControls(result.code);
+    } else if (kind === 'legacy_unavailable') {
+      codeSecret.textContent = `${student?.name || '학생'}: 기존 번호는 계속 작동하지만 복구할 수 없어 표시할 수 없습니다. ${DETAIL_ISSUANCE_UNAVAILABLE_COPY}`;
+      setCodeControls();
+    } else if (kind === 'none') {
+      codeSecret.textContent = `${student?.name || '학생'}에게 발급된 출석번호가 없습니다. ${DETAIL_ISSUANCE_UNAVAILABLE_COPY}`;
+      setCodeControls();
     } else {
-      codeSecret.textContent = `${student?.name || '학생'}에게 발급된 출석번호가 없습니다.`;
+      codeSecret.textContent = loadFailedCopy(student);
+      setCodeControls();
     }
     return true;
   };
+  const copyCurrentCode = () => {
+    const code = state.currentCode;
+    if (!copyCodeButton || copyCodeButton.hidden || typeof code !== 'string' || !/^\d{6}$/.test(code)) return;
+    const epoch = state.secretEpoch;
+    const report = (copy) => { if (epoch === state.secretEpoch) message.textContent = copy; };
+    Promise.resolve().then(() => copyText(code)).then(
+      () => report('출석번호를 복사했습니다. 학생에게 직접 전달하세요.'),
+      () => report('복사하지 못했습니다. 화면의 번호를 보고 직접 전달해 주세요.'),
+    );
+  };
   const syncCodeSection = () => {
-    const canIssue = Boolean(state.mode === 'persistent' && state.formMode === 'edit' && state.selectedId);
-    if (issueCodeButton) issueCodeButton.disabled = !canIssue || state.pendingIssueStudentId !== null;
+    const savedDetail = Boolean(state.mode === 'persistent' && state.formMode === 'edit' && state.selectedId);
     if (!codeSection) return;
     // orphanSecret: the code was issued but the roster refresh failed, so no saved detail is selectable.
-    codeSection.hidden = !(canIssue || state.orphanSecret);
+    codeSection.hidden = !(savedDetail || state.orphanSecret);
   };
 
   const loadCurrentCode = async (student) => {
@@ -196,9 +241,11 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     if (codeSecret) codeSecret.textContent = '현재 출석번호를 불러오는 중입니다.';
     try {
       const result = await readAttendanceCode(student.id);
-      if (isCurrent()) showCurrentCode(student, result);
+      // A proven server state reconciles an earlier unconfirmed issuance for this student.
+      if (provesCodeState(result) && state.unconfirmedIssueStudentId === student.id) state.unconfirmedIssueStudentId = null;
+      if (isCurrent()) { showCurrentCode(student, result); syncCodeSection(); }
     } catch {
-      if (isCurrent() && codeSecret) codeSecret.textContent = '현재 출석번호를 불러오지 못했습니다. 잠시 후 상세를 다시 열어 주세요.';
+      if (isCurrent() && codeSecret) codeSecret.textContent = loadFailedCopy(student);
     }
   };
 
@@ -244,8 +291,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     detailView?.show(student, { mode: state.mode });
     if (state.mode === 'persistent') scheduleView?.show(student);
     else scheduleView?.clear();
-    const preservePendingIssue = sameStudent && state.pendingIssueStudentId === student.id;
-    clearCodeSecret({ retireIssue: !preservePendingIssue });
+    clearCodeSecret();
     syncCodeSection();
     state.pending = loadCurrentCode(student);
   };
@@ -351,9 +397,22 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     }
   };
 
+  // Resolves { issued } with a valid six-digit result, or { attempted } when it did not: attempted=false
+  // only when no request was ever sent (definitive); attempted=true means unconfirmed — the server may
+  // have committed and only the response was lost or malformed.
   const issueFor = async (studentId) => {
-    if (!issueAttendanceCode) throw new Error('출석번호 발급 기능이 연결되지 않았습니다.');
-    return issueAttendanceCode(studentId);
+    if (!issueAttendanceCode) return { issued: null, attempted: false };
+    try {
+      const issued = await issueAttendanceCode(studentId);
+      if (validIssued(issued)) {
+        if (state.unconfirmedIssueStudentId === studentId) state.unconfirmedIssueStudentId = null;
+        return { issued, attempted: true };
+      }
+    } catch {
+      // Raw issuer/edge errors are never echoed into the admin UI.
+    }
+    state.unconfirmedIssueStudentId = studentId;
+    return { issued: null, attempted: true };
   };
   const reason = (error) => error?.message || '알 수 없는 오류';
 
@@ -387,9 +446,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
       const createdId = await repository.create(payload);
       // Registration is committed at this point. Code issuance is a separate step whose failure
       // must be reported as a partial success, never hidden and never rolled into "저장 실패".
-      let issued = null;
-      let issueError = null;
-      try { issued = await issueFor(createdId); } catch (error) { issueError = error; }
+      const { issued, attempted } = await issueFor(createdId);
       let current = epoch === state.secretEpoch;
       const refreshed = await refreshList(() => { current = current && epoch === state.secretEpoch; });
       // Navigation/logout/pagehide (clearSecret) or another intent superseded this one: the number was
@@ -400,12 +457,17 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
       const refreshNote = refreshed ? '' : ' 목록 새로고침에 실패했습니다. 페이지를 새로고침해 주세요.';
       if (issued) {
         const shown = showIssuedCode(created || payload, issued.code);
-        if (shown && !created) { state.orphanSecret = true; syncCodeSection(); }
+        if (shown && !created) state.orphanSecret = true;
+        syncCodeSection();
         message.textContent = shown
           ? `학생을 등록하고 첫 출석번호를 발급했습니다.${refreshNote}`
-          : `학생을 등록하고 첫 출석번호를 발급했지만 이 화면에 표시할 수 없습니다. 학생 상세에서 재발급해 주세요.${refreshNote}`;
+          : `학생을 등록하고 첫 출석번호를 발급했지만 이 화면에 표시할 수 없습니다. 학생 상세에서 현재 번호를 확인해 주세요.${refreshNote}`;
+      } else if (attempted) {
+        // Unconfirmed: never "issue again". The opened detail reads the current number automatically;
+        // it is read-only and has no retry path.
+        message.textContent = `학생은 등록됐습니다. ${ISSUE_UNCONFIRMED_COPY}${refreshNote}`;
       } else {
-        message.textContent = `학생은 등록됐지만 출석번호 발급에 실패했습니다. 학생 상세의 '출석번호 발급' 버튼으로 다시 발급해 주세요. (${reason(issueError)})${refreshNote}`;
+        message.textContent = `학생은 등록됐지만 출석번호 발급 기능이 연결되지 않아 번호를 발급하지 않았습니다. ${ISSUANCE_UNAVAILABLE_COPY}${refreshNote}`;
       }
     } catch (error) {
       message.textContent = error?.code === 'REGISTRATION_INDETERMINATE'
@@ -416,44 +478,10 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     }
   };
 
-  const issueFromDetail = async () => {
-    const student = state.mode === 'persistent' && state.formMode === 'edit'
-      ? state.students.find((entry) => entry.id === state.selectedId)
-      : null;
-    if (!student) return;
-    if (issueCodeButton) issueCodeButton.disabled = true;
-    clearCodeSecret();
-    const issueEpoch = state.issueEpoch;
-    state.pendingIssueStudentId = student.id;
-    // A same-student detail reopen may start a pre-commit read, but it does not retire the pending
-    // issuance. Navigation, another selection, clearSecret, or a newer issuance still does.
-    const isCurrent = () => issueEpoch === state.issueEpoch && state.selectedId === student.id;
-    message.textContent = '';
-    try {
-      const issued = await issueFor(student.id);
-      if (!isCurrent()) return;
-      // The committed issue result is authoritative. Retire every read started before commit before
-      // publishing the replacement, so a stale pre-commit code cannot overwrite it afterward.
-      clearCodeSecret({ retireIssue: false });
-      showIssuedCode(student, issued.code);
-      message.textContent = issued.issue_kind === 'rotated'
-        ? '출석번호를 재발급했습니다. 이전 번호는 즉시 폐기됐습니다.'
-        : '출석번호를 발급했습니다.';
-    } catch (error) {
-      if (!isCurrent()) return;
-      message.textContent = `출석번호를 발급하지 못했습니다. 다시 시도해 주세요. (${reason(error)})`;
-    } finally {
-      if (isCurrent()) {
-        state.pendingIssueStudentId = null;
-        syncCodeSection();
-      }
-    }
-  };
-
   search.addEventListener('input', render);
   statusFilter.addEventListener('change', render);
   if (newButton) newButton.addEventListener('click', openCreate);
-  if (issueCodeButton) issueCodeButton.addEventListener('click', () => { state.pending = issueFromDetail(); });
+  if (copyCodeButton) copyCodeButton.addEventListener('click', copyCurrentCode);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const mode = state.formMode;

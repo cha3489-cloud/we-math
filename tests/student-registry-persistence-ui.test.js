@@ -24,12 +24,24 @@ function persistenceDom() {
         <p id="studentRegistryPersistenceHelp"></p>
       </form>
       <section id="studentRegistryAttendanceCode" hidden>
-        <button id="studentRegistryIssueCode" type="button">출석번호 발급</button>
+        <button id="studentRegistryCopyCode" type="button" hidden>번호 복사</button>
         <p id="studentRegistryCodeSecret"></p>
       </section>
     </aside>
     <p id="studentRegistryStatusMessage"></p>
   `);
+}
+
+// Phase G: the detail is read/copy only. Any button in the attendance section other than copy is an
+// issue/rotate/convert authority, and none may exist.
+const issueControls = (doc) => [...doc.querySelectorAll('#studentRegistryAttendanceCode button')]
+  .filter((button) => button.id !== 'studentRegistryCopyCode')
+  .map((button) => button.textContent);
+
+function deferredValue() {
+  let resolve;
+  const promise = new Promise((res) => { resolve = res; });
+  return { promise, resolve };
 }
 
 const savedStudent = (overrides = {}) => ({
@@ -140,7 +152,9 @@ describe('persistent student registry UI', () => {
     expect(copy).not.toContain('학생 정보를 저장하지 못했습니다');
   });
 
-  it('keeps the registered student and states the partial failure when the first code cannot be issued, then retries from detail', async () => {
+  // Phase F flips the Phase D expectation: a `none` read after an unconfirmed first issuance cannot
+  // prove the request is not still running, so issuance is never re-offered.
+  it('keeps the registered student, reports an unconfirmed first code, and never re-offers issuance after a none read', async () => {
     const dom = persistenceDom();
     const created = savedStudent({ id: 'db-student-3', name: '부분성공' });
     const repository = {
@@ -151,31 +165,33 @@ describe('persistent student registry UI', () => {
     const issueAttendanceCode = vi.fn()
       .mockRejectedValueOnce(new Error('attendance service unavailable'))
       .mockResolvedValueOnce({ code: '730148', issue_kind: 'issued' });
-    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, issueAttendanceCode });
+    // Phase D: the lost first issuance is reconciled by the current-number read before any retry.
+    const readAttendanceCode = vi.fn().mockResolvedValue({ state: 'none' });
+    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, issueAttendanceCode, readAttendanceCode });
     await controller.loadRemote();
     dom.window.document.getElementById('studentRegistryNewButton').click();
     const form = dom.window.document.getElementById('studentRegistryForm');
     form.elements.name.value = '부분성공';
     form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
     await controller.whenIdle();
+    await controller.whenIdle();
 
     const message = dom.window.document.getElementById('studentRegistryStatusMessage').textContent;
-    expect(message).toContain('학생은 등록됐지만 출석번호 발급에 실패했습니다');
-    expect(message).toContain('출석번호 발급');
+    expect(message).toContain('학생은 등록됐습니다');
+    expect(message).toContain('발급 결과를 확인할 수 없습니다');
+    expect(message).not.toContain('attendance service unavailable');
     expect(message).not.toContain('등록하고 첫 출석번호를 발급했습니다');
+    expect(readAttendanceCode).toHaveBeenCalledWith('db-student-3');
+    expect(issueControls(dom.window.document)).toEqual([]);
     expect(repository.create).toHaveBeenCalledTimes(1);
     expect(dom.window.document.getElementById('studentRegistryRows').textContent).toContain('부분성공');
-    // The created student's detail stays open with a visible retry path.
+    // The created student's detail stays open and explains the state; there is no retry path.
     expect(dom.window.document.getElementById('studentRegistryDetail').hidden).toBe(false);
     expect(dom.window.document.getElementById('studentRegistryAttendanceCode').hidden).toBe(false);
-    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toBe('');
-
-    dom.window.document.getElementById('studentRegistryIssueCode').click();
-    await controller.whenIdle();
-    expect(issueAttendanceCode).toHaveBeenLastCalledWith('db-student-3');
-    expect(repository.create).toHaveBeenCalledTimes(1);
-    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('730148');
-    expect(dom.window.document.getElementById('studentRegistryStatusMessage').textContent).toContain('출석번호를 발급했습니다');
+    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('발급된 출석번호가 없습니다');
+    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('안전한 발급 기능이 준비될 때까지');
+    expect(issueAttendanceCode).toHaveBeenCalledTimes(1);
+    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).not.toContain('730148');
   });
 
   it('loads the current attendance number only after a saved student detail is opened', async () => {
@@ -193,7 +209,8 @@ describe('persistent student registry UI', () => {
     expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('현재 출석번호: 482913');
   });
 
-  it('tells the admin an active legacy number cannot be displayed and must be reissued', async () => {
+  // Phase F: the legacy explanation stays, but the one-time conversion is not offered for now.
+  it('explains that a legacy number keeps working but cannot be shown, without offering conversion', async () => {
     const dom = persistenceDom();
     const readAttendanceCode = vi.fn().mockResolvedValue({ state: 'legacy_unavailable' });
     const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
@@ -204,17 +221,463 @@ describe('persistent student registry UI', () => {
     await controller.whenIdle();
 
     const copy = dom.window.document.getElementById('studentRegistryCodeSecret').textContent;
-    expect(copy).toContain('기존 출석번호');
-    expect(copy).toContain('표시할 수 없습니다');
-    expect(copy).toContain('재발급');
+    expect(copy).toContain('기존 번호는 계속 작동');
+    expect(copy).toContain('복구할 수 없');
+    expect(copy).toContain('안전한 발급 기능이 준비될 때까지');
     expect(copy).not.toContain('발급된 출석번호가 없습니다');
+    expect(issueControls(dom.window.document)).toEqual([]);
+    expect(dom.window.document.getElementById('studentRegistryCopyCode').hidden).toBe(true);
   });
 
-  it('offers code issuance only for saved students in persistent mode and reports a failed reissue truthfully', async () => {
+  describe('read-only attendance controls follow the reader result', () => {
+    async function openWith(result, { copyText = vi.fn(async () => {}), issueAttendanceCode = vi.fn() } = {}) {
+      const dom = persistenceDom();
+      const doc = dom.window.document;
+      const readAttendanceCode = vi.fn().mockResolvedValue(result);
+      const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode, issueAttendanceCode, copyText });
+      await controller.loadRemote();
+      doc.querySelector('button[data-student-id="db-student-1"]').click();
+      await controller.whenIdle();
+      return { doc, controller, copyText, issueAttendanceCode };
+    }
+
+    // Phase G flips the Phase F 번호 변경 offer: a retrievable number is read/copy only.
+    it('offers only 번호 복사 for a retrievable number and copies only that number', async () => {
+      const { doc, copyText, issueAttendanceCode } = await openWith({ state: 'retrievable', code: '482913' });
+      expect(issueControls(doc)).toEqual([]);
+      const copy = doc.getElementById('studentRegistryCopyCode');
+      expect(copy.hidden).toBe(false);
+      expect(copy.textContent).toBe('번호 복사');
+      copy.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(copyText).toHaveBeenCalledWith('482913');
+      expect(issueAttendanceCode).not.toHaveBeenCalled();
+      const status = doc.getElementById('studentRegistryStatusMessage').textContent;
+      expect(status).toContain('복사했습니다');
+      expect(status).not.toMatch(/\d{6}/);
+    });
+
+    it('fails closed on an unknown state or invalid code: no number, no copy, no issue offer', async () => {
+      for (const response of [{ state: 'retrievable', code: '12a456' }, { state: 'retrievable', code: 482913 }, { state: 'mystery' }, null]) {
+        const { doc, issueAttendanceCode } = await openWith(response);
+        const secret = doc.getElementById('studentRegistryCodeSecret').textContent;
+        expect(secret).toContain('불러오지 못했습니다');
+        expect(secret).not.toContain('12a456');
+        expect(secret).not.toContain('482913');
+        expect(secret).not.toContain('발급된 출석번호가 없습니다');
+        expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(true);
+        expect(issueControls(doc)).toEqual([]);
+        expect(issueAttendanceCode).not.toHaveBeenCalled();
+      }
+    });
+
+    it('keeps the number visible and out of the status message when the clipboard fails', async () => {
+      const copyText = vi.fn(async () => { throw new Error('denied 482913'); });
+      const { doc } = await openWith({ state: 'retrievable', code: '482913' }, { copyText });
+      doc.getElementById('studentRegistryCopyCode').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(doc.getElementById('studentRegistryCodeSecret').textContent).toContain('482913');
+      expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(false);
+      const status = doc.getElementById('studentRegistryStatusMessage').textContent;
+      expect(status).toContain('복사하지 못했습니다');
+      expect(status).not.toMatch(/\d{6}/);
+    });
+
+    // Phase F flips the earlier 출석번호 발급 offer for `none`.
+    it('offers neither issuance nor copy when no number exists', async () => {
+      const { doc } = await openWith({ state: 'none' });
+      expect(issueControls(doc)).toEqual([]);
+      expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(true);
+    });
+
+    // Phase G removes detail rotation; clearSecret still retires the shown number and its copy action.
+    it('clearSecret retires a retrievable number and its copy action', async () => {
+      const { doc, controller, copyText, issueAttendanceCode } = await openWith({ state: 'retrievable', code: '482913' });
+      expect(doc.getElementById('studentRegistryCodeSecret').textContent).toContain('482913');
+      expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(false);
+      expect(issueAttendanceCode).not.toHaveBeenCalled();
+      controller.clearSecret();
+      expect(doc.getElementById('studentRegistryCodeSecret').textContent).toBe('');
+      expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(true);
+      doc.getElementById('studentRegistryCopyCode').click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(copyText).not.toHaveBeenCalled();
+    });
+  });
+
+  // Phase G removed detail rotation, so only the one-time registration issuance can be ambiguous.
+  describe('Phase D — registration issuance network ambiguity (no request-id idempotency)', () => {
+    const UNCONFIRMED = '발급 결과를 확인할 수 없습니다. 번호가 바뀌었을 수 있으니 현재 번호를 다시 확인해 주세요.';
+    const lost = {
+      'network failure': () => Promise.reject(new TypeError('Failed to fetch')),
+      timeout: () => Promise.reject(Object.assign(new Error('signal timed out 654321'), { name: 'TimeoutError' })),
+      'unknown server error': () => Promise.reject(new Error('edge function 500 654321')),
+      'malformed success': () => Promise.resolve({ code: '12-345', issue_kind: 'issued' }),
+      'null success': () => Promise.resolve(null),
+    };
+    const text = (doc, id) => doc.getElementById(id).textContent;
+    const expectUnconfirmedMessage = (doc, label) => {
+      const message = text(doc, 'studentRegistryStatusMessage');
+      expect(message, label).toContain(UNCONFIRMED);
+      expect(message, label).not.toContain('발급하지 못했습니다');
+      expect(message, label).not.toContain('발급에 실패했습니다');
+      expect(message, label).not.toContain('다시 시도');
+      expect(message, label).not.toContain('다시 발급해');
+      expect(message, label).not.toMatch(/\d{6}|Failed|edge|timed/);
+    };
+    async function register({ issue, reads }) {
+      const dom = persistenceDom();
+      const doc = dom.window.document;
+      const created = savedStudent({ id: 'db-student-3', name: '부분성공' });
+      const repository = {
+        list: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([created]),
+        create: vi.fn().mockResolvedValue('db-student-3'),
+        update: vi.fn(),
+      };
+      const queue = [...reads];
+      const readAttendanceCode = vi.fn(() => { const next = queue.shift(); return typeof next === 'function' ? next() : Promise.resolve(next); });
+      const issueAttendanceCode = vi.fn(issue);
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode, issueAttendanceCode });
+      await controller.loadRemote();
+      doc.getElementById('studentRegistryNewButton').click();
+      const form = doc.getElementById('studentRegistryForm');
+      form.elements.name.value = '부분성공';
+      form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+      await controller.whenIdle();
+      await controller.whenIdle();
+      return { doc, controller, repository, issueAttendanceCode, readAttendanceCode };
+    }
+
+    for (const [label, issue] of Object.entries(lost)) {
+      it(`keeps the registration and reconciles a lost first issuance (${label}) via the current-number read`, async () => {
+        const { doc, repository, issueAttendanceCode, readAttendanceCode } = await register({ issue, reads: [{ state: 'retrievable', code: '730148' }] });
+        const message = text(doc, 'studentRegistryStatusMessage');
+        expect(message, label).toContain('학생은 등록됐습니다');
+        expectUnconfirmedMessage(doc, label);
+        expect(repository.create, label).toHaveBeenCalledTimes(1);
+        expect(readAttendanceCode, label).toHaveBeenCalledWith('db-student-3');
+        expect(text(doc, 'studentRegistryCodeSecret'), label).toContain('730148');
+        // Phase G: a retrieved number is read/copy only — no change action is restored.
+        expect(doc.getElementById('studentRegistryCopyCode').hidden, label).toBe(false);
+        expect(issueControls(doc), label).toEqual([]);
+        expect(issueAttendanceCode, label).toHaveBeenCalledTimes(1);
+      });
+    }
+
+    it('stays read-only after registration when the reconciliation read fails', async () => {
+      const { doc } = await register({ issue: lost['network failure'], reads: [() => Promise.reject(new TypeError('Failed to fetch'))] });
+      expectUnconfirmedMessage(doc, 'read failure');
+      expect(doc.getElementById('studentRegistryDetail').hidden).toBe(false);
+      expect(issueControls(doc)).toEqual([]);
+      expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(true);
+    });
+
+    it('keeps the unconfirmed-registration warning across reopen until a later read proves the number', async () => {
+      for (const failedRead of [() => Promise.reject(new TypeError('Failed to fetch')), { state: 'mystery' }, { state: 'retrievable', code: '1' }]) {
+        const { doc, controller, issueAttendanceCode } = await register({
+          issue: lost['network failure'], reads: [failedRead, failedRead, { state: 'retrievable', code: '730148' }],
+        });
+        expect(text(doc, 'studentRegistryCodeSecret')).toContain('직전 발급 결과가 아직 확인되지 않았');
+        expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(true);
+        // Leaving and reopening the same detail is still unresolved while the read keeps failing.
+        controller.clearSecret();
+        doc.querySelector('button[data-student-id="db-student-3"]').click();
+        await controller.whenIdle();
+        expect(text(doc, 'studentRegistryCodeSecret')).toContain('직전 발급 결과가 아직 확인되지 않았');
+        // A later successful read resolves it, still without any change action.
+        controller.clearSecret();
+        doc.querySelector('button[data-student-id="db-student-3"]').click();
+        await controller.whenIdle();
+        expect(text(doc, 'studentRegistryCodeSecret')).toContain('730148');
+        expect(issueControls(doc)).toEqual([]);
+        expect(issueAttendanceCode).toHaveBeenCalledTimes(1);
+      }
+    });
+  });
+
+  describe('Phase F — read-first: no issuance for none/legacy until safe issuance exists', () => {
+    const text = (doc, id) => doc.getElementById(id).textContent;
+    // An issue/rotate/convert control an operator could actually press.
+    const issueEnabled = (doc) => {
+      const button = doc.getElementById('studentRegistryIssueCode');
+      return Boolean(button) && !button.disabled && !button.closest('[hidden]');
+    };
+    const lost = {
+      'network failure': () => Promise.reject(new TypeError('Failed to fetch')),
+      'malformed success': () => Promise.resolve({ code: '12-345', issue_kind: 'issued' }),
+      'null success': () => Promise.resolve(null),
+    };
+    async function open({ reads, issue = vi.fn(), withReader = true, settle = true }) {
+      const dom = persistenceDom();
+      const doc = dom.window.document;
+      const queue = [...reads];
+      const readAttendanceCode = vi.fn(() => { const next = queue.shift(); return typeof next === 'function' ? next() : Promise.resolve(next); });
+      const issueAttendanceCode = vi.fn(issue);
+      const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, issueAttendanceCode, ...(withReader ? { readAttendanceCode } : {}) });
+      await controller.loadRemote();
+      doc.querySelector('button[data-student-id="db-student-1"]').click();
+      if (settle) await controller.whenIdle();
+      return { doc, controller, readAttendanceCode, issueAttendanceCode };
+    }
+    const reopen =async (doc, controller) => {
+      controller.clearSecret();
+      doc.querySelector('button[data-student-id="db-student-1"]').click();
+      await controller.whenIdle();
+    };
+
+    it('never exposes an enabled issue or conversion control for none or legacy_unavailable', async () => {
+      for (const state of ['none', 'legacy_unavailable']) {
+        const { doc, controller, issueAttendanceCode } = await open({ reads: [{ state }] });
+        expect(issueEnabled(doc), state).toBe(false);
+        expect(doc.getElementById('studentRegistryCopyCode').hidden, state).toBe(true);
+        const secret = text(doc, 'studentRegistryCodeSecret');
+        expect(secret, state).toContain('안전한 발급 기능이 준비될 때까지');
+        expect(secret, state).toContain('사용할 수 없습니다');
+        expect(secret, state).not.toMatch(/눌러 발급하세요|다시 시도|잠시 후|전환하면 이후에는/);
+        await controller.whenIdle();
+        expect(issueAttendanceCode, state).not.toHaveBeenCalled();
+      }
+    });
+
+    // Phase G flips the Phase F rotation offer: even a proven retrievable read offers no change action.
+    it('offers no rotation in flight, after a retrievable read, without a reader, or after a failed read', async () => {
+      const pending = deferredValue();
+      const waiting = await open({ reads: [() => pending.promise], settle: false });
+      expect(issueEnabled(waiting.doc)).toBe(false);
+      pending.resolve({ state: 'retrievable', code: '482913' });
+      await waiting.controller.whenIdle();
+      expect(waiting.issueAttendanceCode).not.toHaveBeenCalled();
+      expect(issueEnabled(waiting.doc)).toBe(false);
+      expect(issueControls(waiting.doc)).toEqual([]);
+      const noReader = await open({ reads: [], withReader: false });
+      expect(issueEnabled(noReader.doc)).toBe(false);
+      for (const failed of [() => Promise.reject(new TypeError('Failed to fetch')), { state: 'mystery' }, { state: 'retrievable', code: '1' }]) {
+        const { doc, issueAttendanceCode } = await open({ reads: [failed] });
+        expect(issueEnabled(doc)).toBe(false);
+        expect(issueAttendanceCode).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a lost first issuance at registration followed by none or legacy never makes issuance reachable', async () => {
+      for (const state of ['none', 'legacy_unavailable']) {
+        const dom = persistenceDom();
+        const doc = dom.window.document;
+        const created = savedStudent({ id: 'db-student-3', name: '부분성공' });
+        const repository = { list: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([created]), create: vi.fn().mockResolvedValue('db-student-3'), update: vi.fn() };
+        const issueAttendanceCode = vi.fn(lost['network failure']);
+        const readAttendanceCode = vi.fn(async () => ({ state }));
+        const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode, issueAttendanceCode });
+        await controller.loadRemote();
+        doc.getElementById('studentRegistryNewButton').click();
+        doc.getElementById('studentRegistryForm').elements.name.value = '부분성공';
+        doc.getElementById('studentRegistryForm').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+        await controller.whenIdle();
+        await controller.whenIdle();
+        expect(text(doc, 'studentRegistryStatusMessage'), state).toContain('학생은 등록됐습니다');
+        expect(issueEnabled(doc), state).toBe(false);
+        expect(issueControls(doc), state).toEqual([]);
+        expect(issueAttendanceCode, state).toHaveBeenCalledTimes(1);
+        expect(repository.create, state).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it('retrievable read and copy keep working, and no read in any state invokes issuance', async () => {
+      for (const result of [{ state: 'retrievable', code: '482913' }, { state: 'none' }, { state: 'legacy_unavailable' }, { state: 'mystery' }, null]) {
+        const { doc, controller, readAttendanceCode, issueAttendanceCode } = await open({ reads: [result, result] });
+        await reopen(doc, controller);
+        expect(readAttendanceCode).toHaveBeenCalledTimes(2);
+        expect(issueAttendanceCode).not.toHaveBeenCalled();
+        if (result?.state === 'retrievable') {
+          expect(text(doc, 'studentRegistryCodeSecret')).toContain('482913');
+          expect(doc.getElementById('studentRegistryCopyCode').hidden).toBe(false);
+        } else {
+          expect(issueEnabled(doc)).toBe(false);
+        }
+      }
+    });
+
+    it('never tells the operator to issue or reissue from the detail after registration', async () => {
+      // Issuer not wired: nothing was sent.
+      const dom = persistenceDom();
+      const doc = dom.window.document;
+      const repository = { list: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([savedStudent({ id: 'db-student-4', name: '번호없음' })]), create: vi.fn().mockResolvedValue('db-student-4'), update: vi.fn() };
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode: vi.fn(async () => ({ state: 'none' })) });
+      await controller.loadRemote();
+      doc.getElementById('studentRegistryNewButton').click();
+      doc.getElementById('studentRegistryForm').elements.name.value = '번호없음';
+      doc.getElementById('studentRegistryForm').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+      await controller.whenIdle();
+      const message = text(doc, 'studentRegistryStatusMessage');
+      expect(message).toContain('학생은 등록됐지만');
+      expect(message).not.toMatch(/상세에서 (재)?발급해 주세요/);
+      expect(message).toContain('안전한 발급 기능이 준비될 때까지');
+      // Issued, but there is no secret container to show it in: read it from the detail instead.
+      const hidden = persistenceDom();
+      hidden.window.document.getElementById('studentRegistryCodeSecret').remove();
+      const second = bindStudentRegistry(hidden.window.document, TEST_STUDENTS, {
+        repository: { list: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([savedStudent({ id: 'db-student-5', name: '표시불가' })]), create: vi.fn().mockResolvedValue('db-student-5'), update: vi.fn() },
+        issueAttendanceCode: vi.fn().mockResolvedValue({ code: '482913', issue_kind: 'issued' }),
+      });
+      await second.loadRemote();
+      hidden.window.document.getElementById('studentRegistryNewButton').click();
+      hidden.window.document.getElementById('studentRegistryForm').elements.name.value = '표시불가';
+      hidden.window.document.getElementById('studentRegistryForm').dispatchEvent(new hidden.window.Event('submit', { cancelable: true }));
+      await second.whenIdle();
+      const shownLater = hidden.window.document.getElementById('studentRegistryStatusMessage').textContent;
+      expect(shownLater).toContain('첫 출석번호를 발급했지만');
+      expect(shownLater).not.toContain('재발급');
+      expect(shownLater).toContain('현재 번호를 확인');
+    });
+
+    it('admin help copy no longer promises a one-time conversion', async () => {
+      const { readFileSync } = await import('node:fs');
+      const html = readFileSync(new URL('../admin/index.html', import.meta.url), 'utf8');
+      const start = html.indexOf('<section id=studentRegistryAttendanceCode');
+      const section = html.slice(start, html.indexOf('</section>', start));
+      expect(section).toContain('출석번호 확인');
+      expect(section).toContain('안전한 발급 기능이 준비될 때까지');
+      expect(section).not.toContain('한 번 새 번호로 전환하면 이후 계속 확인할 수 있습니다');
+      expect(section).not.toContain('출석번호 발급·변경');
+    });
+  });
+
+  describe('Phase G — admin detail has no issuance or rotation authority', () => {
+    const DETAIL_UNAVAILABLE = '관리자 상세의 새 번호 발급·변경은 서버의 안전한 발급 기능이 준비될 때까지 사용할 수 없습니다.';
+    const text = (doc, id) => doc.getElementById(id).textContent;
+    // Uses the shipped admin/index.html attendance section, so the markup under test is production's.
+    async function productionSection() {
+      const { readFileSync } = await import('node:fs');
+      const html = readFileSync(new URL('../admin/index.html', import.meta.url), 'utf8');
+      const start = html.indexOf('<section id=studentRegistryAttendanceCode');
+      return html.slice(start, html.indexOf('</section>', start) + '</section>'.length);
+    }
+    async function productionDom() {
+      const dom = persistenceDom();
+      dom.window.document.getElementById('studentRegistryAttendanceCode').outerHTML = await productionSection();
+      return dom;
+    }
+    // Every control in the attendance section an operator could press, other than copying the number.
+    const exposedIssueControls = (doc) => [...doc.querySelectorAll('#studentRegistryAttendanceCode button')]
+      .filter((button) => button.id !== 'studentRegistryCopyCode' && !button.disabled && !button.closest('[hidden]'))
+      .map((button) => button.textContent);
+    async function open(dom, { read, issueAttendanceCode = vi.fn(), copyText = vi.fn(async () => {}), settle = true }) {
+      const doc = dom.window.document;
+      const readAttendanceCode = vi.fn(typeof read === 'function' ? read : async () => read);
+      const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode, issueAttendanceCode, copyText });
+      await controller.loadRemote();
+      doc.querySelector('button[data-student-id="db-student-1"]').click();
+      if (settle) await controller.whenIdle();
+      return { doc, controller, readAttendanceCode, issueAttendanceCode, copyText };
+    }
+
+    it('a retrievable read shows and copies the current number but exposes no change action and never issues', async () => {
+      const { doc, issueAttendanceCode, copyText } = await open(await productionDom(), { read: { state: 'retrievable', code: '482913' } });
+      expect(doc.getElementById('studentRegistryAttendanceCode').hidden).toBe(false);
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain(DETAIL_UNAVAILABLE);
+      expect(doc.getElementById('studentRegistryIssueCode')).toBeNull();
+      expect(exposedIssueControls(doc)).toEqual([]);
+      const copy = doc.getElementById('studentRegistryCopyCode');
+      expect(copy.hidden).toBe(false);
+      copy.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(copyText).toHaveBeenCalledWith('482913');
+      expect(issueAttendanceCode).not.toHaveBeenCalled();
+    });
+
+    it('none, legacy, unknown, pending and failed reads expose no issue, rotate or convert control', async () => {
+      const reads = {
+        none: { state: 'none' },
+        legacy_unavailable: { state: 'legacy_unavailable' },
+        unknown: { state: 'mystery' },
+        malformed: { state: 'retrievable', code: '1' },
+        failed: () => Promise.reject(new TypeError('Failed to fetch')),
+      };
+      for (const [label, read] of Object.entries(reads)) {
+        const { doc, issueAttendanceCode } = await open(await productionDom(), { read });
+        expect(exposedIssueControls(doc), label).toEqual([]);
+        expect(doc.getElementById('studentRegistryCopyCode').hidden, label).toBe(true);
+        expect(issueAttendanceCode, label).not.toHaveBeenCalled();
+        if (label === 'none' || label === 'legacy_unavailable') expect(text(doc, 'studentRegistryCodeSecret'), label).toContain(DETAIL_UNAVAILABLE);
+      }
+      const pending = deferredValue();
+      const waiting = await open(await productionDom(), { read: () => pending.promise, settle: false });
+      expect(exposedIssueControls(waiting.doc)).toEqual([]);
+      pending.resolve({ state: 'retrievable', code: '482913' });
+      await waiting.controller.whenIdle();
+      expect(exposedIssueControls(waiting.doc)).toEqual([]);
+      expect(waiting.issueAttendanceCode).not.toHaveBeenCalled();
+    });
+
+    it('a stale issue button forced enabled and clicked cannot invoke issuance: no detail listener is wired', async () => {
+      // A legacy #studentRegistryIssueCode, as an old cached page might still carry.
+      const dom = persistenceDom();
+      dom.window.document.getElementById('studentRegistryCopyCode')
+        .insertAdjacentHTML('beforebegin', '<button id="studentRegistryIssueCode" type="button">번호 변경</button>');
+      const { doc, controller, issueAttendanceCode } = await open(dom, { read: { state: 'retrievable', code: '482913' } });
+      const stale = doc.getElementById('studentRegistryIssueCode');
+      stale.hidden = false;
+      stale.disabled = false;
+      stale.click();
+      stale.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+      await controller.whenIdle();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(issueAttendanceCode).not.toHaveBeenCalled();
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
+      expect(text(doc, 'studentRegistryStatusMessage')).not.toMatch(/발급|재발급/);
+      expect(Object.keys(controller).filter((key) => /issue|rotate/i.test(key))).toEqual([]);
+      const { readFileSync } = await import('node:fs');
+      const source = readFileSync(new URL('../src/portal/student-registry.js', import.meta.url), 'utf8');
+      expect(source).not.toContain('studentRegistryIssueCode');
+    });
+
+    it('registration still issues the first number exactly once, and the later detail cannot issue again', async () => {
+      const dom = await productionDom();
+      const doc = dom.window.document;
+      const created = savedStudent({ id: 'db-student-2', name: '신규학생' });
+      const repository = { list: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([created]), create: vi.fn().mockResolvedValue('db-student-2'), update: vi.fn() };
+      const issueAttendanceCode = vi.fn().mockResolvedValue({ code: '482913', issue_kind: 'issued' });
+      const readAttendanceCode = vi.fn(async () => ({ state: 'retrievable', code: '482913' }));
+      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, issueAttendanceCode, readAttendanceCode });
+      await controller.loadRemote();
+      doc.getElementById('studentRegistryNewButton').click();
+      doc.getElementById('studentRegistryForm').elements.name.value = '신규학생';
+      doc.getElementById('studentRegistryForm').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+      await controller.whenIdle();
+      expect(issueAttendanceCode).toHaveBeenCalledTimes(1);
+      expect(issueAttendanceCode).toHaveBeenCalledWith('db-student-2');
+      expect(text(doc, 'studentRegistryStatusMessage')).toContain('등록하고 첫 출석번호를 발급했습니다');
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('482913');
+      expect(exposedIssueControls(doc)).toEqual([]);
+      controller.clearSecret();
+      doc.querySelector('button[data-student-id="db-student-2"]').click();
+      await controller.whenIdle();
+      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
+      expect(exposedIssueControls(doc)).toEqual([]);
+      expect(issueAttendanceCode).toHaveBeenCalledTimes(1);
+      expect(repository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('admin help copy says detail issuance/change is unavailable and promises no rotation', async () => {
+      const section = await productionSection();
+      expect(section).not.toContain('studentRegistryIssueCode');
+      expect(section).not.toContain('>번호 변경<');
+      expect(section).not.toContain('이전 번호는 즉시 폐기');
+      expect(section).toContain('출석번호 확인');
+      expect(section).toContain(DETAIL_UNAVAILABLE);
+    });
+  });
+
+  // Phase G: the section is read-only; the reissue half of this test was removed with detail rotation.
+  it('shows the read-only attendance section only for saved students in persistent mode', async () => {
     const dom = persistenceDom();
-    const issueAttendanceCode = vi.fn().mockRejectedValue(new Error('forbidden'));
+    const issueAttendanceCode = vi.fn();
+    const readAttendanceCode = vi.fn().mockResolvedValue({ state: 'retrievable', code: '482913' });
     const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
-    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, issueAttendanceCode });
+    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, issueAttendanceCode, readAttendanceCode });
     dom.window.document.querySelector('button[data-student-id="test-student-1"]').click();
     expect(dom.window.document.getElementById('studentRegistryAttendanceCode').hidden).toBe(true);
     await controller.loadRemote();
@@ -222,10 +685,11 @@ describe('persistent student registry UI', () => {
     expect(dom.window.document.getElementById('studentRegistryAttendanceCode').hidden).toBe(true);
     dom.window.document.querySelector('button[data-student-id="db-student-1"]').click();
     expect(dom.window.document.getElementById('studentRegistryAttendanceCode').hidden).toBe(false);
-    dom.window.document.getElementById('studentRegistryIssueCode').click();
     await controller.whenIdle();
-    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toBe('');
-    expect(dom.window.document.getElementById('studentRegistryStatusMessage').textContent).toContain('출석번호를 발급하지 못했습니다');
+    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toContain('482913');
+    expect(issueControls(dom.window.document)).toEqual([]);
+    expect(issueAttendanceCode).not.toHaveBeenCalled();
+    expect(dom.window.document.getElementById('studentRegistryStatusMessage').textContent).not.toMatch(/\d{6}/);
   });
 
   it('shows the reloaded primary guardian after a successful persistent update', async () => {
@@ -322,7 +786,7 @@ describe('persistent student registry UI', () => {
       expect(message).not.toMatch(SIX_DIGITS);
       expect(doc.getElementById('studentRegistryCodeSecret').textContent).toContain('482913');
       expect(doc.getElementById('studentRegistryAttendanceCode').hidden).toBe(false);
-      expect(doc.getElementById('studentRegistryIssueCode').disabled).toBe(true);
+      expect(issueControls(doc)).toEqual([]);
       const outsideSecret = [...doc.body.querySelectorAll('*')]
         .filter((node) => node.children.length === 0 && node.id !== 'studentRegistryCodeSecret')
         .map((node) => node.textContent).join(' ');
@@ -343,7 +807,8 @@ describe('persistent student registry UI', () => {
       other.window.document.querySelector('button[data-student-id="db-student-1"]').click();
       expect(other.window.document.getElementById('studentRegistryCodeSecret').textContent).toBe('');
       expect(other.window.document.body.textContent).not.toContain('482913');
-      expect(other.window.document.getElementById('studentRegistryIssueCode').disabled).toBe(false);
+      // Phase G: the detail never offers rotation.
+      expect(issueControls(other.window.document)).toEqual([]);
     });
 
     it('exposes clearSecret for admin navigation and wipes the code on a roster reset', async () => {
@@ -402,109 +867,7 @@ describe('persistent student registry UI', () => {
       expect(doc.body.textContent).not.toContain(code);
     }
 
-    async function detailWithPendingIssue() {
-      const dom = persistenceDom();
-      const doc = dom.window.document;
-      const pending = [];
-      const issueAttendanceCode = vi.fn(() => { const d = deferred(); pending.push(d); return d.promise; });
-      const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
-      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, issueAttendanceCode });
-      await controller.loadRemote();
-      doc.querySelector('button[data-student-id="db-student-1"]').click();
-      doc.getElementById('studentRegistryIssueCode').click();
-      return { dom, doc, controller, pending, issueAttendanceCode };
-    }
-
-    it('drops a late detail reissue success after clearSecret', async () => {
-      const { doc, controller, pending } = await detailWithPendingIssue();
-      controller.clearSecret();
-      pending[0].resolve({ code: '654321', issue_kind: 'rotated' });
-      await controller.whenIdle();
-      expectNoRawCode(doc, '654321');
-      expect(text(doc, 'studentRegistryStatusMessage')).not.toContain('재발급했습니다');
-      // The section stays only as the issue-button host for the still-open saved student; no orphan secret.
-      expect(controller.state.orphanSecret).toBe(false);
-    });
-
-    it('does not repost a late detail reissue error after clearSecret', async () => {
-      const { doc, controller, pending } = await detailWithPendingIssue();
-      controller.clearSecret();
-      pending[0].reject(new Error('late failure'));
-      await controller.whenIdle();
-      expect(text(doc, 'studentRegistryStatusMessage')).toBe('');
-      expectNoRawCode(doc, '654321');
-    });
-
-    it('keeps a committed reissue authoritative when the same detail is reopened before commit', async () => {
-      const dom = persistenceDom();
-      const doc = dom.window.document;
-      const reads = [];
-      const readAttendanceCode = vi.fn(() => { const d = deferred(); reads.push(d); return d.promise; });
-      const issue = deferred();
-      const issueAttendanceCode = vi.fn(() => issue.promise);
-      const repository = { list: vi.fn().mockResolvedValue([savedStudent()]), create: vi.fn(), update: vi.fn() };
-      const controller = bindStudentRegistry(doc, TEST_STUDENTS, { repository, readAttendanceCode, issueAttendanceCode });
-      await controller.loadRemote();
-
-      const detailButton = doc.querySelector('button[data-student-id="db-student-1"]');
-      detailButton.click();
-      reads[0].resolve({ state: 'retrievable', code: '482913' });
-      await flush();
-      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
-
-      doc.getElementById('studentRegistryIssueCode').click();
-      detailButton.click();
-      reads[1].resolve({ state: 'retrievable', code: '482913' });
-      await flush();
-      expect(text(doc, 'studentRegistryCodeSecret')).toContain('현재 출석번호: 482913');
-
-      issue.resolve({ code: '730148', issue_kind: 'rotated' });
-      await flush();
-      await flush();
-      expect(text(doc, 'studentRegistryCodeSecret')).toContain('출석번호: 730148');
-      expect(doc.body.textContent).not.toContain('현재 출석번호: 482913');
-      expect(text(doc, 'studentRegistryStatusMessage')).toContain('재발급했습니다');
-    });
-
-    it('does not resurface a late response after navigating away and back to the same student', async () => {
-      const { doc, controller, pending } = await detailWithPendingIssue();
-      controller.clearSecret(); // leave the registry tab
-      controller.clearSecret(); // come back (switchTab always clears)
-      doc.querySelector('button[data-student-id="db-student-1"]').click();
-      pending[0].resolve({ code: '654321', issue_kind: 'rotated' });
-      await controller.whenIdle();
-      expectNoRawCode(doc, '654321');
-      expect(text(doc, 'studentRegistryStatusMessage')).toBe('');
-    });
-
-    it('keeps the newer issuance result when an older request resolves late', async () => {
-      const { doc, controller, pending } = await detailWithPendingIssue();
-      controller.clearSecret();
-      doc.querySelector('button[data-student-id="db-student-1"]').click();
-      doc.getElementById('studentRegistryIssueCode').click();
-      expect(pending).toHaveLength(2);
-      pending[1].resolve({ code: '222222', issue_kind: 'rotated' });
-      await flush();
-      pending[0].resolve({ code: '111111', issue_kind: 'rotated' });
-      await controller.whenIdle();
-      await flush();
-      expect(text(doc, 'studentRegistryCodeSecret')).toContain('222222');
-      expect(doc.body.textContent).not.toContain('111111');
-      expect(text(doc, 'studentRegistryStatusMessage')).toContain('재발급했습니다');
-
-      // A late failure of the older request must not overwrite the newer result either.
-      const again = await detailWithPendingIssue();
-      again.controller.clearSecret();
-      again.doc.querySelector('button[data-student-id="db-student-1"]').click();
-      again.doc.getElementById('studentRegistryIssueCode').click();
-      again.pending[1].resolve({ code: '333333', issue_kind: 'rotated' });
-      await flush();
-      again.pending[0].reject(new Error('stale failure'));
-      await flush();
-      expect(text(again.doc, 'studentRegistryCodeSecret')).toContain('333333');
-      expect(text(again.doc, 'studentRegistryStatusMessage')).not.toContain('발급하지 못했습니다');
-    });
-
+    // Phase G removed detail rotation, so its late-response tests were removed; registration remains.
     async function createWithPendingIssue() {
       const dom = persistenceDom();
       const doc = dom.window.document;
