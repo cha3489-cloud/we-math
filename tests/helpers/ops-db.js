@@ -174,4 +174,5 @@ export const OPS_MIGRATIONS = [
   '20261210000000_individual_attendance_sessions.sql',
   '20261211000000_solapi_alimtalk_adapter.sql',
   '20261212000000_admin_attendance_code_retrieval.sql',
+  '20261213000000_individual_recurring_schedules.sql',
 ];

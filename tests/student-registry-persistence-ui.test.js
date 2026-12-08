@@ -16,6 +16,10 @@ function persistenceDom() {
         <input name="name"><select name="status"><option value="active">재원</option><option value="paused">휴원</option><option value="returning">복학예정</option><option value="withdrawn">퇴원</option></select>
         <input name="grade"><input name="school"><input name="course"><input name="classGroup">
         <input name="guardianName"><input name="guardianPhone"><input name="registeredOn"><textarea name="note"></textarea>
+        <fieldset id="studentRegistrationSchedule"><select name="scheduleMode"><option value="basic">기본</option><option value="intensive">집중</option></select>
+          <input name="scheduleEffectiveFrom" type="date"><input name="scheduleEffectiveTo" type="date">
+          ${[0, 1, 2].map((n) => `<select data-registration-slot-weekday="${n}"><option value="1">월</option><option value="2">화</option><option value="3">수</option><option value="4">목</option><option value="5">금</option><option value="6">토</option></select><input data-registration-slot-time="${n}" type="time">`).join('')}
+        </fieldset>
         <input name="isTestData" type="checkbox"><button id="studentRegistrySubmit" type="submit">저장</button>
         <p id="studentRegistryPersistenceHelp"></p>
       </form>
@@ -93,7 +97,13 @@ describe('persistent student registry UI', () => {
     form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
     await controller.whenIdle();
 
-    expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({ name: '신규학생', isTestData: true }));
+    expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({
+      name: '신규학생', isTestData: true, registeredOn: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      schedule: {
+        mode: 'basic', effectiveFrom: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), effectiveTo: '',
+        slots: [{ weekday: 1, start_time: '15:00' }, { weekday: 3, start_time: '17:30' }, { weekday: 5, start_time: '20:00' }],
+      },
+    }));
     expect(issueAttendanceCode).toHaveBeenCalledWith('db-student-2');
     expect(repository.list).toHaveBeenCalledTimes(2);
     expect(dom.window.document.getElementById('studentRegistryRows').textContent).toContain('신규학생');
@@ -106,6 +116,28 @@ describe('persistent student registry UI', () => {
     // Opening any detail synchronously clears the just-issued rendering before an optional fresh read.
     dom.window.document.querySelector('button[data-student-id="db-student-2"]').click();
     expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toBe('');
+  });
+
+  it('withholds attendance authority and shows explicit retry guidance for an indeterminate registration', async () => {
+    const dom = persistenceDom();
+    const indeterminate = Object.assign(new Error('등록 결과 확인 필요/같은 내용 재시도'), { code: 'REGISTRATION_INDETERMINATE' });
+    const repository = {
+      list: vi.fn().mockResolvedValue([]), create: vi.fn().mockRejectedValue(indeterminate), update: vi.fn(),
+    };
+    const issueAttendanceCode = vi.fn();
+    const controller = bindStudentRegistry(dom.window.document, TEST_STUDENTS, { repository, issueAttendanceCode });
+    await controller.loadRemote();
+    dom.window.document.getElementById('studentRegistryNewButton').click();
+    const form = dom.window.document.getElementById('studentRegistryForm');
+    form.elements.name.value = '확인필요';
+    form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+    await controller.whenIdle();
+
+    expect(issueAttendanceCode).not.toHaveBeenCalled();
+    expect(dom.window.document.getElementById('studentRegistryCodeSecret').textContent).toBe('');
+    const copy = dom.window.document.getElementById('studentRegistryStatusMessage').textContent;
+    expect(copy).toBe('등록 결과 확인 필요/같은 내용 재시도');
+    expect(copy).not.toContain('학생 정보를 저장하지 못했습니다');
   });
 
   it('keeps the registered student and states the partial failure when the first code cannot be issued, then retries from detail', async () => {

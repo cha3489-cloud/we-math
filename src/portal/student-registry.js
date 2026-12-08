@@ -102,6 +102,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   // Optional read-only 360 view (student-360-detail.js). The edit form stays the same form, now in a
   // secondary collapsed panel while a saved student is shown; create mode opens it and hides the view.
   const detailView = options.detailView || null;
+  const scheduleView = options.scheduleView || null;
   const editPanel = document.getElementById('studentRegistryEditPanel');
   const codeSection = document.getElementById('studentRegistryAttendanceCode');
   const issueCodeButton = document.getElementById('studentRegistryIssueCode');
@@ -114,6 +115,9 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
   const detailName = document.getElementById('studentRegistryDetailName');
   const testBadge = document.getElementById('studentRegistryTestBadge');
   const form = document.getElementById('studentRegistryForm');
+  const registrationSchedule = document.getElementById('studentRegistrationSchedule');
+  const registrationWeekdays = [...form.querySelectorAll('[data-registration-slot-weekday]')];
+  const registrationTimes = [...form.querySelectorAll('[data-registration-slot-time]')];
   const message = document.getElementById('studentRegistryStatusMessage');
   const modeLabel = document.getElementById('studentRegistryModeLabel');
   const modeCopy = document.getElementById('studentRegistryModeCopy');
@@ -203,6 +207,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     state.formMode = 'edit';
     detail.hidden = true;
     detailView?.clear();
+    scheduleView?.clear();
     clearCodeSecret();
     syncCodeSection();
   };
@@ -232,10 +237,13 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     detailName.textContent = `${student.name} · ${STUDENT_STATUS_LABELS[student.status] || student.status}`;
     testBadge.textContent = student.isTestData ? '가상 테스트 학생' : '운영 학생';
     populateForm(student);
+    if (registrationSchedule) registrationSchedule.hidden = true;
     if (submitButton) submitButton.textContent = state.mode === 'persistent' ? '학생 정보 저장' : '테스트 정보 수정';
     if (editPanel && !sameStudent) editPanel.open = false;
     detail.hidden = false;
     detailView?.show(student, { mode: state.mode });
+    if (state.mode === 'persistent') scheduleView?.show(student);
+    else scheduleView?.clear();
     const preservePendingIssue = sameStudent && state.pendingIssueStudentId === student.id;
     clearCodeSecret({ retireIssue: !preservePendingIssue });
     syncCodeSection();
@@ -251,6 +259,22 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     testBadge.textContent = '관리자 등록';
     const status = form.elements.namedItem('status');
     if (status) status.value = 'active';
+    if (registrationSchedule) registrationSchedule.hidden = false;
+    const dateParts = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(new Date());
+    const date = Object.fromEntries(dateParts.map(({ type, value }) => [type, value]));
+    const scheduleMode = form.elements.namedItem('scheduleMode');
+    const registeredOn = form.elements.namedItem('registeredOn');
+    const scheduleFrom = form.elements.namedItem('scheduleEffectiveFrom');
+    const scheduleTo = form.elements.namedItem('scheduleEffectiveTo');
+    if (scheduleMode) scheduleMode.value = 'basic';
+    if (registeredOn) registeredOn.value = `${date.year}-${date.month}-${date.day}`;
+    if (scheduleFrom) scheduleFrom.value = `${date.year}-${date.month}-${date.day}`;
+    if (scheduleTo) scheduleTo.value = '';
+    [[1, '15:00'], [3, '17:30'], [5, '20:00']].forEach(([weekday, time], index) => {
+      if (registrationWeekdays[index]) registrationWeekdays[index].value = String(weekday);
+      if (registrationTimes[index]) registrationTimes[index].value = time;
+    });
     const testControl = form.elements.namedItem('isTestData');
     if (testControl) { testControl.disabled = false; testControl.checked = false; }
     for (const field of ['course', 'classGroup']) {
@@ -260,6 +284,7 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     if (submitButton) submitButton.textContent = '학생 등록';
     if (editPanel) editPanel.open = true;
     detailView?.hide();
+    scheduleView?.clear();
     detail.hidden = false;
     clearCodeSecret();
     syncCodeSection();
@@ -383,7 +408,9 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
         message.textContent = `학생은 등록됐지만 출석번호 발급에 실패했습니다. 학생 상세의 '출석번호 발급' 버튼으로 다시 발급해 주세요. (${reason(issueError)})${refreshNote}`;
       }
     } catch (error) {
-      message.textContent = `학생 정보를 저장하지 못했습니다: ${reason(error)}`;
+      message.textContent = error?.code === 'REGISTRATION_INDETERMINATE'
+        ? '등록 결과 확인 필요/같은 내용 재시도'
+        : `학생 정보를 저장하지 못했습니다: ${reason(error)}`;
     } finally {
       if (submitButton) submitButton.disabled = false;
     }
@@ -435,6 +462,16 @@ export function bindStudentRegistry(document, initialStudents = TEST_STUDENTS, o
     const payload = formPayload(form, current);
     if (state.mode === 'persistent') {
       if (mode === 'edit' && !targetId) return;
+      if (mode === 'create') {
+        payload.schedule = {
+          mode: formValue(form, 'scheduleMode'),
+          effectiveFrom: formValue(form, 'scheduleEffectiveFrom'),
+          effectiveTo: formValue(form, 'scheduleEffectiveTo'),
+          slots: registrationWeekdays.map((weekday, index) => ({
+            weekday: Number(weekday.value), start_time: String(registrationTimes[index]?.value || ''),
+          })),
+        };
+      }
       state.pending = savePersistent(mode, targetId, payload);
       return;
     }
