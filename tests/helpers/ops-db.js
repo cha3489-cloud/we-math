@@ -197,4 +197,5 @@ export const OPS_MIGRATIONS = [
   '20261213000000_individual_recurring_schedules.sql',
   '20261214000000_admin_home_snapshot_v1.sql',
   '20261218000000_planner_registered_students.sql',
+  '20261219000000_consultation_schedule_page_v1.sql',
 ];
