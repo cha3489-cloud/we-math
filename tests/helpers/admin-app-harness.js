@@ -19,6 +19,23 @@ export function deferred() {
   return { promise, resolve: resolveFn, reject: rejectFn };
 }
 
+// Canonical learning-row ids: lowercase UUIDs, increasing in the order keys are first used, one
+// namespace per kind (so fixture rows inserted in order are also in PostgREST id order).
+export function uuidSequence(namespace) {
+  const ids = new Map();
+  return (key) => {
+    if (!ids.has(key)) ids.set(key, `00000000-0000-4000-a${String(namespace).padStart(3, '0')}-${String(ids.size + 1).padStart(12, '0')}`);
+    return ids.get(key);
+  };
+}
+// Open questions in the shape admin.js selects (profile UUID + the declared registry link, unlinked).
+const questionUuid = uuidSequence(900);
+export const openQuestionRows = (count, prefix = '질문') => Array.from({ length: count }, (_, index) => ({
+  id: questionUuid(`${prefix}-${index}`), student_id: questionUuid(`profile-${prefix}-${index}`), category: '기타', body: `${prefix} ${index + 1}`,
+  status: 'open', created_at: `2026-12-0${(index % 8) + 1}T01:00:00+00:00`, answer_body: null, answered_at: null, answer_file_paths: [],
+  profiles: { name: `학생${index + 1}`, suspended_at: null, students: null }, assignments: null,
+}));
+
 export const emptySnapshot = () => ({
   sessions: [], unresolved_sessions: [], failed_messages: [], draft_messages: [], makeup_drafts: [], queues: {},
 });
@@ -29,8 +46,13 @@ export function createFakeSupabase() {
   const fake = {
     adminId: 'admin-1',
     tables: { assignments: [], students: [], questions: [] },
-    openQuestionCount: 0,
     rpcHandlers: {
+      // Default: a database without the canonical home snapshot migration (old backend), so the
+      // home uses its legacy loaders. Tests opt in to the canonical RPC by overriding this handler.
+      admin_home_snapshot_v1: () => ({
+        data: null,
+        error: { code: 'PGRST202', message: 'Could not find the function public.admin_home_snapshot_v1 without parameters in the schema cache' },
+      }),
       admin_today_operations: () => ({ data: emptySnapshot(), error: null }),
     },
     tableHandlers: {},
@@ -44,12 +66,17 @@ export function createFakeSupabase() {
     if (q.table === 'user_roles' && q.single) return { data: { role: 'admin' }, error: null };
     if (q.table === 'user_roles') return { data: [{ user_id: fake.adminId, role: 'admin' }], error: null };
     if (q.table === 'profiles' && q.single) return { data: { name: '원장', must_change_pin: false }, error: null };
-    if (q.table === 'questions' && q.head) return { data: null, count: fake.openQuestionCount, error: null };
     if (q.table === 'review_internal_notes') return { data: null, error: null };
     if (q.table === 'review_events') return { data: null, error: null };
     const rows = fake.tables[q.table] || [];
     const cursor = q.filters.find(([op, column]) => op === 'gt' && column === 'id');
-    const filtered = cursor ? rows.filter((row) => String(row.id) > String(cursor[2])) : rows;
+    let filtered = cursor ? rows.filter((row) => String(row.id) > String(cursor[2])) : rows;
+    // Keyset reads (order by id) come back in id order, as PostgREST returns them.
+    if (q.filters.some(([op, column]) => op === 'order' && column === 'id')) {
+      filtered = [...filtered].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
+    }
+    const limit = q.filters.find(([op]) => op === 'limit');
+    if (limit) filtered = filtered.slice(0, limit[1]);
     return { data: filtered.map((row) => structuredClone(row)), count: filtered.length, error: null };
   }
 

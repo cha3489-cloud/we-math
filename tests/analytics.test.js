@@ -6,13 +6,6 @@ import { captureInitialAttribution, initAnalytics } from '../src/analytics.js';
 const root = resolve(import.meta.dirname, '..');
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
 
-const storage = () => {
-  const values = new Map();
-  return {
-    getItem: vi.fn((key) => values.get(key) ?? null),
-    setItem: vi.fn((key, value) => values.set(key, value)),
-  };
-};
 
 const browser = (href = 'https://sequencemath.co.kr/') => {
   const appended = [];
@@ -21,16 +14,14 @@ const browser = (href = 'https://sequencemath.co.kr/') => {
     querySelector: vi.fn(() => null),
     head: { append: vi.fn((element) => appended.push(element)) },
   };
-  const windowObj = { location: { href }, sessionStorage: storage() };
+  const windowObj = { location: { href } };
   return { windowObj, documentObj, appended };
 };
 
 describe('방문 유입 분석', () => {
-  it('최초 UTM 유입값을 세션에 보존한다', () => {
-    const sessionStorage = storage();
+  it('UTM 유입값을 URL에서 읽고 브라우저 저장소에는 남기지 않는다', () => {
     const result = captureInitialAttribution({
       href: 'https://sequencemath.co.kr/blog/?utm_source=naver&utm_medium=blog&utm_campaign=homework-routine&ref=post',
-      storage: sessionStorage,
     });
 
     expect(result).toEqual({
@@ -38,17 +29,13 @@ describe('방문 유입 분석', () => {
       utm_medium: 'blog',
       utm_campaign: 'homework-routine',
     });
-    expect(sessionStorage.setItem).toHaveBeenCalledOnce();
+    expect(read('src/analytics.js')).not.toContain('sessionStorage');
   });
 
-  it('이미 저장된 최초 유입값을 덮어쓰지 않는다', () => {
-    const sessionStorage = storage();
-    sessionStorage.setItem('sequence_initial_attribution', JSON.stringify({ utm_source: 'instagram' }));
-
+  it('현재 URL에 없는 유입값을 저장소에서 복원하지 않는다', () => {
     expect(captureInitialAttribution({
       href: 'https://sequencemath.co.kr/?utm_source=naver',
-      storage: sessionStorage,
-    })).toEqual({ utm_source: 'instagram' });
+    })).toEqual({ utm_source: 'naver' });
   });
 
   it('측정 ID가 없으면 외부 분석 스크립트를 로드하지 않는다', () => {

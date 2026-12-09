@@ -183,7 +183,7 @@ describe('Phase B app shell — information architecture', () => {
     const switchTab = adminJs.slice(adminJs.indexOf('async function switchTab('), adminJs.indexOf('bindAdminShell(document'));
     expect(switchTab.indexOf('studentRegistry.clearSecret()')).toBeLessThan(switchTab.indexOf('activateAdminView(document, tab, target)'));
     expect(switchTab.indexOf('todayOperations?.leaveTask()')).toBeLessThan(switchTab.indexOf('activateAdminView(document, tab, target)'));
-    expect(switchTab).toContain("if (todayAttendance) await refreshTodayOperations(navigation)");
+    expect(switchTab).toContain("if (todayAttendance) await refreshTodayOperations(navigation, bucket, asOf)");
     expect(switchTab).toContain("if (todayClass) await refreshSessionPilot(navigation)");
     expect(switchTab).toContain('if (dashboard) await refreshAdminHome(navigation)');
     expect(adminJs).not.toContain('onTaskEnter');

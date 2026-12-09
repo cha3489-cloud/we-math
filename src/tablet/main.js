@@ -26,7 +26,7 @@ import {
 } from './question.js';
 const ANSWER_IMAGE_LABEL = '선생님이 보낸 이미지';
 const REFERENCE_PHOTO_LABEL = '내가 낸 사진';
-const TIMER_STORAGE_KEY = 'sequence-tablet-study-seconds';
+
 
 const byId = (id) => document.getElementById(id);
 const showError = (el, message) => { el.textContent = message || ''; };
@@ -53,8 +53,7 @@ const answerImagesGate = createLatestRequestGate();
 let answerImageUrls = new Map(); // question id -> [{ url }] 서명 URL
 let selectedQuestionCategory = null;
 let questionSubmitting = false;
-let timerSeconds = Number.parseInt(sessionStorage.getItem(TIMER_STORAGE_KEY) || '0', 10);
-if (!Number.isInteger(timerSeconds) || timerSeconds < 0) timerSeconds = 0;
+let timerSeconds = 0;
 let timerRunning = false;
 let timerId = null;
 
@@ -127,17 +126,12 @@ function renderStudyTimer() {
   byId('studyTimerToggle').setAttribute('aria-pressed', String(timerRunning));
 }
 
-function persistStudyTimer() {
-  sessionStorage.setItem(TIMER_STORAGE_KEY, String(timerSeconds));
-}
-
 function startStudyTimer() {
   if (timerId) return;
   timerRunning = true;
   renderStudyTimer();
   timerId = setInterval(() => {
     timerSeconds += 1;
-    persistStudyTimer();
     renderStudyTimer();
   }, 1000);
 }

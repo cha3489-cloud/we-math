@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createOpsDb, seedClass, issueTestCode, testVerifier, asActor, STUDENT_PROFILE, OPS_MIGRATIONS } from './helpers/ops-db.js';
+import { createOpsDb, seedClass, issueTestCode, testVerifier, asActor, markStudentsReal, STUDENT_PROFILE, OPS_MIGRATIONS } from './helpers/ops-db.js';
 import { buildOperationsBuckets, mergeQueuePage } from '../src/portal/operations-dashboard.js';
 
 let db;
@@ -23,6 +23,8 @@ async function seedCompletedOlderVisit() {
   await db.query(`select private.kiosk_attendance_at($1, 'check_out', $2, '2099-11-15T08:05:00Z', '')`, [token, verifier]);
   await db.query(`select private.run_attendance_followups('2099-11-16T06:00:00Z')`);
   const record = (await one(`select id, status, checked_out_at from public.attendance_records where class_session_id=$1`, [session]));
+  // seedClass registers a 가상 테스트 student; these obligations are about the real population.
+  await markStudentsReal(db);
   return { s, session, record };
 }
 

@@ -273,7 +273,7 @@ describe('admin markers', () => {
   it('binds the pilot on the 오늘 수업 view and tears it down with the session', () => {
     expect(admin).toContain("import { bindSessionPilotAdmin } from './session-pilot-admin.js'");
     expect(admin).toMatch(/if \(todayClass\) await refreshSessionPilot\(navigation\)/);
-    expect(admin).toMatch(/if \(todayAttendance\) await refreshTodayOperations\(navigation\)/);
+    expect(admin).toMatch(/if \(todayAttendance\) await refreshTodayOperations\(navigation, bucket, asOf\)/);
     expect(admin).toContain('sessionPilotAdmin?.destroy()');
     expect(html.indexOf('id=sessionPilotSection')).toBeGreaterThan(html.indexOf('id=todayOpsSection'));
   });

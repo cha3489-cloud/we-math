@@ -64,53 +64,65 @@ describe('portal domain rules', () => {
   it('summarizes current work by student so operators do not scan every assignment', () => {
     const now = new Date('2026-07-24T12:00:00Z');
     const assignments = [
-      { title: '오래된 미제출', profiles: { name: '테스트 A' }, due_at: '2026-07-22T10:00:00Z', submissions: [] },
-      { title: '수정 대기', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision', reviewed_at: '2026-07-24T10:00:00Z' }] },
-      { title: '검토 대기', profiles: { name: '테스트 B' }, submissions: [{ attempt_no: 1, status: 'submitted', submitted_at: '2026-07-24T09:00:00Z' }] },
-      { title: '완료', profiles: { name: '테스트 C' }, submissions: [{ attempt_no: 1, status: 'completed' }] },
+      { title: '오래된 미제출', student_id: 'p-a', profiles: { name: '테스트 A' }, due_at: '2026-07-22T10:00:00Z', submissions: [] },
+      { title: '수정 대기', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision', reviewed_at: '2026-07-24T10:00:00Z' }] },
+      { title: '검토 대기', student_id: 'p-b', profiles: { name: '테스트 B' }, submissions: [{ attempt_no: 1, status: 'submitted', submitted_at: '2026-07-24T09:00:00Z' }] },
+      { title: '완료', student_id: 'p-c', profiles: { name: '테스트 C' }, submissions: [{ attempt_no: 1, status: 'completed' }] },
     ];
     const questions = [
-      { profiles: { name: '테스트 A' } },
-      { profiles: { name: '테스트 A' } },
-      { profiles: { name: '테스트 D' } },
+      { student_id: 'p-a', profiles: { name: '테스트 A' } },
+      { student_id: 'p-a', profiles: { name: '테스트 A' } },
+      { student_id: 'p-d', profiles: { name: '테스트 D' } },
     ];
     expect(summarizeStudentOperations(assignments, now, questions)).toEqual([
-      { name: '테스트 A', total: 4, label: '원장 확인 필요', status: 'principal_check', counts: { principal_check: 1, submitted: 0, needs_revision: 1, overdue: 0, questions: 2 }, nextAction: '오늘 수업 전 과제량과 난이도 조정을 확인하세요.', items: ['원장 확인 필요 · 오래된 미제출', '수정 필요 · 수정 대기', '질문 미답변 · 2건'], visibleItems: ['원장 확인 필요 · 오래된 미제출', '수정 필요 · 수정 대기', '질문 미답변 · 2건'], hiddenItemCount: 0 },
-      { name: '테스트 B', total: 1, label: '검토 대기', status: 'submitted', counts: { principal_check: 0, submitted: 1, needs_revision: 0, overdue: 0, questions: 0 }, nextAction: '제출물을 검토하세요.', items: ['검토 대기 · 검토 대기'], visibleItems: ['검토 대기 · 검토 대기'], hiddenItemCount: 0 },
-      { name: '테스트 D', total: 1, label: '질문 미답변', status: 'questions', counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0, questions: 1 }, nextAction: '질문에 답변하세요.', items: ['질문 미답변 · 1건'], visibleItems: ['질문 미답변 · 1건'], hiddenItemCount: 0 },
+      { profileId: 'p-a', name: '테스트 A', total: 4, label: '원장 확인 필요', status: 'principal_check', counts: { principal_check: 1, submitted: 0, needs_revision: 1, overdue: 0, questions: 2 }, nextAction: '오늘 수업 전 과제량과 난이도 조정을 확인하세요.', items: ['원장 확인 필요 · 오래된 미제출', '수정 필요 · 수정 대기', '질문 미답변 · 2건'], visibleItems: ['원장 확인 필요 · 오래된 미제출', '수정 필요 · 수정 대기', '질문 미답변 · 2건'], hiddenItemCount: 0 },
+      { profileId: 'p-b', name: '테스트 B', total: 1, label: '검토 대기', status: 'submitted', counts: { principal_check: 0, submitted: 1, needs_revision: 0, overdue: 0, questions: 0 }, nextAction: '제출물을 검토하세요.', items: ['검토 대기 · 검토 대기'], visibleItems: ['검토 대기 · 검토 대기'], hiddenItemCount: 0 },
+      { profileId: 'p-d', name: '테스트 D', total: 1, label: '질문 미답변', status: 'questions', counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0, questions: 1 }, nextAction: '질문에 답변하세요.', items: ['질문 미답변 · 1건'], visibleItems: ['질문 미답변 · 1건'], hiddenItemCount: 0 },
     ]);
+  });
+  it('keeps two students who share a display name as two cards, keyed by profile UUID', () => {
+    const now = new Date('2026-07-24T12:00:00Z');
+    const rows = summarizeStudentOperations([
+      { title: '검토 1', student_id: 'p-1', profiles: { name: '김학생' }, submissions: [{ attempt_no: 1, status: 'submitted' }] },
+      { title: '검토 2', student_id: 'p-2', profiles: { name: '김학생' }, submissions: [{ attempt_no: 1, status: 'submitted' }] },
+    ], now, [{ student_id: 'p-2', profiles: { name: '김학생', suspended_at: null } }]);
+    expect(rows.map((row) => [row.profileId, row.name, row.total])).toEqual([['p-2', '김학생', 2], ['p-1', '김학생', 1]]);
+  });
+  it('never groups work without a profile id under a display name', () => {
+    expect(() => summarizeStudentOperations([{ title: 'x', profiles: { name: '김학생' }, submissions: [{ attempt_no: 1, status: 'submitted' }] }], new Date())).toThrow();
+    expect(() => summarizeStudentOperations([], new Date(), [{ profiles: { name: '김학생', suspended_at: null } }])).toThrow();
   });
   it('excludes suspended student questions from student status summaries', () => {
     const questions = [
-      { profiles: { name: '활성 학생', suspended_at: null } },
-      { profiles: { name: '정지 학생', suspended_at: '2026-07-24T12:00:00Z' } },
+      { student_id: 'p-active', profiles: { name: '활성 학생', suspended_at: null } },
+      { student_id: 'p-suspended', profiles: { name: '정지 학생', suspended_at: '2026-07-24T12:00:00Z' } },
       { profiles: null },
     ];
     expect(summarizeStudentOperations([], new Date('2026-07-24T12:00:00Z'), questions))
       .toEqual([
-        { name: '활성 학생', total: 1, label: '질문 미답변', status: 'questions', counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0, questions: 1 }, nextAction: '질문에 답변하세요.', items: ['질문 미답변 · 1건'], visibleItems: ['질문 미답변 · 1건'], hiddenItemCount: 0 },
+        { profileId: 'p-active', name: '활성 학생', total: 1, label: '질문 미답변', status: 'questions', counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0, questions: 1 }, nextAction: '질문에 답변하세요.', items: ['질문 미답변 · 1건'], visibleItems: ['질문 미답변 · 1건'], hiddenItemCount: 0 },
       ]);
   });
   it('keeps student status cards compact by previewing three current items', () => {
     const now = new Date('2026-07-24T12:00:00Z');
     const assignments = [
-      { title: '오래된 미제출', profiles: { name: '테스트 A' }, due_at: '2026-07-22T10:00:00Z', submissions: [] },
-      { title: '수정 대기 1', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
-      { title: '수정 대기 2', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
-      { title: '검토 대기', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'submitted' }] },
+      { title: '오래된 미제출', student_id: 'p-a', profiles: { name: '테스트 A' }, due_at: '2026-07-22T10:00:00Z', submissions: [] },
+      { title: '수정 대기 1', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
+      { title: '수정 대기 2', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
+      { title: '검토 대기', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'submitted' }] },
     ];
-    const [summary] = summarizeStudentOperations(assignments, now, [{ profiles: { name: '테스트 A' } }]);
+    const [summary] = summarizeStudentOperations(assignments, now, [{ student_id: 'p-a', profiles: { name: '테스트 A' } }]);
     expect(summary.visibleItems).toEqual(['원장 확인 필요 · 오래된 미제출', '수정 필요 · 수정 대기 1', '수정 필요 · 수정 대기 2']);
     expect(summary.hiddenItemCount).toBe(2);
   });
   it('keeps each student card item preview in triage order even when records arrive unsorted', () => {
     const now = new Date('2026-07-24T12:00:00Z');
     const [summary] = summarizeStudentOperations([
-      { title: '검토 대기', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'submitted' }] },
-      { title: '수정 대기', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
-      { title: '오래된 미제출', profiles: { name: '테스트 A' }, due_at: '2026-07-22T10:00:00Z', submissions: [] },
-      { title: '오늘 미제출', profiles: { name: '테스트 A' }, due_at: '2026-07-24T10:00:00Z', submissions: [] },
-    ], now, [{ profiles: { name: '테스트 A' } }]);
+      { title: '검토 대기', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'submitted' }] },
+      { title: '수정 대기', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
+      { title: '오래된 미제출', student_id: 'p-a', profiles: { name: '테스트 A' }, due_at: '2026-07-22T10:00:00Z', submissions: [] },
+      { title: '오늘 미제출', student_id: 'p-a', profiles: { name: '테스트 A' }, due_at: '2026-07-24T10:00:00Z', submissions: [] },
+    ], now, [{ student_id: 'p-a', profiles: { name: '테스트 A' } }]);
     expect(summary.items).toEqual([
       '원장 확인 필요 · 오래된 미제출',
       '마감 지남 · 미제출 · 오늘 미제출',
@@ -125,9 +137,9 @@ describe('portal domain rules', () => {
   it('keeps the top student status available for consistent card styling', () => {
     const now = new Date('2026-07-24T12:00:00Z');
     expect(summarizeStudentOperations([
-      { title: '수정 대기', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
+      { title: '수정 대기', student_id: 'p-a', profiles: { name: '테스트 A' }, submissions: [{ attempt_no: 1, status: 'needs_revision' }] },
     ], now, [])[0].status).toBe('needs_revision');
-    expect(summarizeStudentOperations([], now, [{ profiles: { name: '테스트 B' } }])[0].status).toBe('questions');
+    expect(summarizeStudentOperations([], now, [{ student_id: 'p-b', profiles: { name: '테스트 B' } }])[0].status).toBe('questions');
   });
 
   it('formats student status summaries and buttons around nonzero operator actions', () => {

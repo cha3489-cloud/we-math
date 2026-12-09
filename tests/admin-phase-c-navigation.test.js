@@ -2,7 +2,7 @@
 // Phase C — integrated navigation hardening through the real admin.js wiring
 // (bindAdminHome + bindAdminShell + navigateTo/switchTab) with an in-memory Supabase double.
 import { describe, expect, it, vi } from 'vitest';
-import { adminAuthMock, adminClientMock, bootAdmin, deferred, flushAdmin, sidebarItem } from './helpers/admin-app-harness.js';
+import { adminAuthMock, adminClientMock, bootAdmin, deferred, flushAdmin, sidebarItem, uuidSequence, openQuestionRows } from './helpers/admin-app-harness.js';
 
 vi.mock('../src/portal/client.js', async () => (await import('./helpers/admin-app-harness.js')).adminClientMock());
 vi.mock('../src/auth.js', async () => (await import('./helpers/admin-app-harness.js')).adminAuthMock());
@@ -25,7 +25,7 @@ describe('Phase C — mobile navigation and home-return focus', () => {
   });
 
   it('returns to the freshly rendered home launcher by action key after the home refreshes', async () => {
-    const { byId } = await bootAdmin({ configure: (fake) => { fake.openQuestionCount = 2; } });
+    const { byId } = await bootAdmin({ configure: (fake) => { fake.tables.questions = openQuestionRows(2); } });
     const launcher = document.querySelector('[data-home-action="questions"] button');
     expect(launcher).not.toBeNull();
     launcher.focus();
@@ -41,10 +41,10 @@ describe('Phase C — mobile navigation and home-return focus', () => {
   });
 
   it('falls back to the home heading when the launcher no longer exists after refresh', async () => {
-    const { fake, byId } = await bootAdmin({ configure: (f) => { f.openQuestionCount = 2; } });
+    const { fake, byId } = await bootAdmin({ configure: (f) => { f.tables.questions = openQuestionRows(2); } });
     document.querySelector('[data-home-action="questions"] button').click();
     await flushAdmin();
-    fake.openQuestionCount = 0;
+    fake.tables.questions = [];
     byId('adminViewBack').click();
     await flushAdmin();
     expect(document.querySelector('[data-home-action="questions"] button')).toBeNull();
@@ -158,8 +158,12 @@ describe('Phase C — registry freshness, home failure states and reachability',
     expect(missing.byId('adminHomeStudentsNote').textContent).not.toContain('불러오지 못했습니다');
   });
 
-  it('shows the open-question KPI as unknown when the exact count comes back null', async () => {
-    await bootAdmin({ configure: (fake) => { fake.openQuestionCount = null; } });
+  // The legacy KPI counts the inbox population itself; a row that cannot prove its account link
+  // makes that population unprovable (formerly: a head count that came back null).
+  it('shows the open-question KPI as unknown when a question cannot prove its account link', async () => {
+    await bootAdmin({ configure: (fake) => {
+      fake.tables.questions = openQuestionRows(2).map((row, index) => (index ? { ...row, profiles: { name: row.profiles.name } } : row));
+    } });
     expect(document.querySelector('[data-home-metric="questions"]').dataset.state).toBe('invalid');
     expect(document.querySelector('[data-home-action="questions"]').textContent).not.toContain('완료');
   });
@@ -186,10 +190,21 @@ describe('Phase C — registry freshness, home failure states and reachability',
   });
 });
 
+// Learning rows carry the profile UUID and the declared registry link (unlinked here), as
+// admin.js selects them; identity is never the display name.
+const profileIds = new Map();
+const profileIdOf = (name) => {
+  if (!profileIds.has(name)) profileIds.set(name, '00000000-0000-4000-8000-' + String(profileIds.size + 1).padStart(12, '0'));
+  return profileIds.get(name);
+};
+// Canonical ids (UUIDs in creation order), keyed by the readable fixture key.
+const assignmentUuid = uuidSequence(1);
+const submissionUuid = uuidSequence(2);
 const submittedAssignment = (id, name, files = ['admin/first.png', 'admin/second.png']) => ({
-  id, title: `${name} 과제`, due_at: null,
-  profiles: { name, suspended_at: null },
-  submissions: [{ id: `sub-${id}`, attempt_no: 1, status: 'submitted', body: '풀이', file_paths: files, submitted_at: '2026-12-08T01:00:00Z' }],
+  id: assignmentUuid(id), title: `${name} 과제`, due_at: null,
+  student_id: profileIdOf(name),
+  profiles: { name, suspended_at: null, students: null },
+  submissions: [{ id: submissionUuid(id), attempt_no: 1, status: 'submitted', body: '풀이', file_paths: files, submitted_at: '2026-12-08T01:00:00Z', reviewed_at: null }],
 });
 const queueNames = () => [...document.querySelectorAll('#queue .queue-row strong')].map((node) => node.textContent);
 

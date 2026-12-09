@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildOperationsBuckets, DASHBOARD_BUCKETS, createRefreshCoordinator } from '../src/portal/operations-dashboard.js';
 
 const NOW = '2099-11-16T09:10:00.000Z';
-const base = { session_status: 'scheduled', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', open_followups: [], exception: null, plan_status: null };
+const base = { session_status: 'scheduled', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', missing_after_minutes: 15, open_followups: [], exception: null, plan_status: null };
 const row = (id, patch) => ({ ...base, attendance_id: id, student_name: '학생' + id, status: 'scheduled', checked_in_at: null, checked_out_at: null, ...patch });
 
 const snapshot = {
@@ -49,6 +49,86 @@ describe('today-first operations dashboard', () => {
     const { lists } = buildOperationsBuckets({ sessions: [null, 'x', { status: 'late' }], failed_messages: 'bad' }, NOW);
     expect(lists.late).toHaveLength(1);
     expect(lists.message_failed).toEqual([]);
+  });
+});
+
+// Home counts exclude is_test_data students; the today-attendance destination must show the same
+// population. Every row of a population-aware backend says whether it is test data, and the older
+// aggregate carries the test subset of each bucket.
+describe('today-first operations dashboard — test-data population', () => {
+  const real = (id, patch) => row(id, { student_id: 's-' + id, is_test_data: false, ...patch });
+  const test = (id, patch) => row(id, { student_id: 's-' + id, is_test_data: true, ...patch });
+  const split = (patch = {}) => ({ total: 0, missing: 0, planned_exceptions: 0, present: 0, late: 0, absent: 0, checkout_needed: 0, plan_missing: 0, ...patch });
+  const partitioned = () => ({
+    sessions: [real('a'), test('t1'), test('t2', { status: 'present', checked_in_at: '2099-11-16T06:55:00.000Z' }), test('tc', { session_status: 'cancelled' })],
+    unresolved_sessions: [real('o1', { starts_at: '2099-11-10T07:00:00.000Z', ends_at: '2099-11-10T08:00:00.000Z' }), test('o2', { starts_at: '2099-11-10T07:00:00.000Z', ends_at: '2099-11-10T08:00:00.000Z' })],
+    // 5 older missing rows exist (2 loaded): 3 real, 2 test.
+    queues: { unresolved_sessions: { ...split({ total: 6, missing: 5, present: 1, checkout_needed: 1, plan_missing: 1 }), excluded_test: split({ total: 2, missing: 2 }), has_more: true, next_cursor: 'c' } },
+  });
+
+  it('keeps test rows out of every operational bucket and counts only the real population', () => {
+    const { counts, lists, population } = buildOperationsBuckets(partitioned(), NOW);
+    expect(population).toBe('partitioned');
+    expect(lists.missing.map((r) => r.attendance_id)).toEqual(['a', 'o1']);
+    expect(counts.missing).toBe(1 + (5 - 2)); // today real + (older all − older test)
+    expect(counts.present).toBe(0 + (1 - 0));
+    expect(counts.checkout_needed).toBe(1);
+    expect(lists.checkout_needed).toEqual([]);
+    expect(lists.test_data.map((r) => r.attendance_id)).toEqual(['t1', 't2', 'o2']);
+    expect(counts.test_data).toBe(2 + 2); // today non-cancelled test + older test total
+  });
+
+  it('keeps the legacy population (no test bucket) only for a backend that sends neither rows flags nor the split', () => {
+    const { counts, lists, population } = buildOperationsBuckets(snapshot, NOW);
+    expect(population).toBe('legacy');
+    expect(counts.test_data).toBe(0);
+    expect(lists.test_data).toEqual([]);
+    expect(counts.missing).toBe(1);
+  });
+
+  it('fails closed when the population source is partial or malformed: no session count is shown', () => {
+    const broken = [
+      { ...partitioned(), queues: {} }, // flagged rows but missing complete population-aware aggregate
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, total: Number.MAX_SAFE_INTEGER + 1 } } }, // unsafe all-population integer
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, excluded_test: split({ total: Number.MAX_SAFE_INTEGER + 1 }) } } }, // unsafe excluded integer
+      { ...partitioned(), sessions: [real('a'), row('x')] }, // a row without the flag
+      { ...partitioned(), sessions: [real('a', { is_test_data: 'false' })] }, // non-boolean flag
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, excluded_test: undefined } } }, // flags but no split
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, excluded_test: split({ missing: 6 }) } } }, // test > all
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, excluded_test: split({ missing: -1 }) } } },
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, excluded_test: { total: 0 } } } }, // missing excluded keys
+      { ...partitioned(), queues: { unresolved_sessions: { ...partitioned().queues.unresolved_sessions, missing: undefined } } }, // missing all-population key
+      { ...partitioned(), sessions: [real('bad-status', { status: 'unknown' })] },
+      { ...partitioned(), sessions: [real('bad-session-status', { session_status: 'unknown' })] },
+      { ...partitioned(), sessions: [real('bad-start', { starts_at: 'not-a-date' })] },
+      { ...partitioned(), sessions: [real('bad-order', { ends_at: '2099-11-16T06:00:00.000Z' })] },
+      { ...partitioned(), sessions: [real('bad-grace', { missing_after_minutes: '15' })] },
+      { ...partitioned(), sessions: [real('bad-followup', { open_followups: ['unknown'] })] },
+      { ...partitioned(), sessions: [real('bad-checkin', { status: 'present', checked_in_at: null })] },
+      { ...partitioned(), sessions: [real('bad-scheduled-checkin', { checked_in_at: '2099-11-16T07:00:00.000Z' })] },
+      { ...partitioned(), sessions: [real('bad-exception', { exception: { status: 'unknown' } })] },
+      { ...partitioned(), sessions: [real('bad-plan', { plan_status: 'unknown' })] },
+      { ...partitioned(), sessions: [real('duplicate')], unresolved_sessions: [real('duplicate')] },
+      { sessions: [row('x')], unresolved_sessions: [], queues: { unresolved_sessions: { ...split(), excluded_test: split() } } }, // split but unflagged rows
+      { ...partitioned(), sessions: [real('a'), null] }, // a non-object row cannot prove its population
+    ];
+    for (const [index, value] of broken.entries()) {
+      const { counts, lists, population } = buildOperationsBuckets(value, NOW);
+      expect(population, String(index)).toBe('invalid');
+      for (const key of ['scheduled', 'missing', 'checkout_needed', 'planned_exceptions', 'test_data']) {
+        expect(counts[key], `${index} ${key}`).toBeNull();
+        expect(lists[key], `${index} ${key}`).toEqual([]);
+      }
+    }
+  });
+
+  it('returns an unknown count when adding a loaded row would overflow a safe aggregate', () => {
+    const value = partitioned();
+    value.queues.unresolved_sessions.missing = Number.MAX_SAFE_INTEGER;
+    value.queues.unresolved_sessions.excluded_test.missing = 0;
+    const { counts, population } = buildOperationsBuckets(value, NOW);
+    expect(population).toBe('partitioned');
+    expect(counts.missing).toBeNull();
   });
 });
 

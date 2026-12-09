@@ -152,7 +152,8 @@ describe('math habit diagnostic', () => {
     document.getElementById('habitContactForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(supabase.functions.invoke.mock.calls[0][1].body.submissionId).toBe('11111111-1111-4111-8111-111111111111');
-    expect(sessionStorage.getItem('sequence-habit-diagnostic-submission-id')).toBe('22222222-2222-4222-8222-222222222222');
+    expect(supabase.functions.invoke.mock.calls).toHaveLength(1);
+    expect(document.documentElement.outerHTML).not.toContain('22222222-2222-4222-8222-222222222222');
     expect(document.getElementById('habitSubmitError').textContent).toContain('다시 저장');
     vi.useRealTimers();
   });

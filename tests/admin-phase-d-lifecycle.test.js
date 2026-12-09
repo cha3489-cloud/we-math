@@ -1,16 +1,27 @@
 // @vitest-environment jsdom
 // Phase D — review mutation lifecycle and dismiss-view focus through the real admin.js wiring.
 import { describe, expect, it, vi } from 'vitest';
-import { adminAuthMock, adminClientMock, bootAdmin, deferred, flushAdmin, sidebarItem } from './helpers/admin-app-harness.js';
+import { adminAuthMock, adminClientMock, bootAdmin, deferred, flushAdmin, sidebarItem, uuidSequence } from './helpers/admin-app-harness.js';
 
 vi.mock('../src/portal/client.js', async () => (await import('./helpers/admin-app-harness.js')).adminClientMock());
 vi.mock('../src/auth.js', async () => (await import('./helpers/admin-app-harness.js')).adminAuthMock());
 void adminClientMock; void adminAuthMock;
 
+// Learning rows carry the profile UUID and the declared registry link (unlinked here), as
+// admin.js selects them; identity is never the display name.
+const profileIds = new Map();
+const profileIdOf = (name) => {
+  if (!profileIds.has(name)) profileIds.set(name, '00000000-0000-4000-8000-' + String(profileIds.size + 1).padStart(12, '0'));
+  return profileIds.get(name);
+};
+// Canonical ids (UUIDs in creation order), keyed by the readable fixture key.
+const assignmentUuid = uuidSequence(1);
+const submissionUuid = uuidSequence(2);
 const submittedAssignment = (id, name, files = ['admin/first.png']) => ({
-  id, title: `${name} 과제`, due_at: null,
-  profiles: { name, suspended_at: null },
-  submissions: [{ id: `sub-${id}`, attempt_no: 1, status: 'submitted', body: '풀이', file_paths: files, submitted_at: '2026-12-08T01:00:00Z' }],
+  id: assignmentUuid(id), title: `${name} 과제`, due_at: null,
+  student_id: profileIdOf(name),
+  profiles: { name, suspended_at: null, students: null },
+  submissions: [{ id: submissionUuid(id), attempt_no: 1, status: 'submitted', body: '풀이', file_paths: files, submitted_at: '2026-12-08T01:00:00Z', reviewed_at: null }],
 });
 const queueNames = () => [...document.querySelectorAll('#queue .queue-row strong')].map((node) => node.textContent);
 const openRow = (name) => [...document.querySelectorAll('#queue .queue-row')].find((row) => row.querySelector('strong').textContent === name).click();

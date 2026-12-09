@@ -186,6 +186,9 @@ a.file{display:block;margin:8px 0;color:var(--navy);font-weight:800}
 .queue-row{display:grid;gap:3px;min-height:auto;padding:13px;text-align:left;border:1px solid var(--line);border-radius:11px;background:#fff;color:var(--ink)}
 .queue-row:hover{border-color:#9bbeb0;background:var(--mint-soft);transform:none}
 .queue-row.active{border-color:var(--navy);background:var(--mint-soft);box-shadow:inset 3px 0 var(--navy)}
+/* 가상 테스트 rows: listed apart from (after) the Home population, labelled in text, not by colour alone. */
+.queue-row-test,.question-test{border-style:dashed}
+.population-tag{display:inline-flex;justify-self:start;padding:2px 8px;border:1px dashed var(--line);border-radius:999px;font-size:.75rem;font-weight:800}
 .queue-row strong{font-size:.92rem}.queue-row small{color:var(--muted)}
 .queue-pane .empty-state{margin-top:18px;padding:34px 14px}
 .review-workbench{overflow:hidden}

@@ -201,20 +201,24 @@ export function summarizeAdminWorkflows(assignments = [], now = new Date()) {
   });
   return { counts, actionItems };
 }
+// One card per student account, keyed by the profile UUID (the row's student_id). Two students who
+// share a display name are two cards; the name is display copy only. Work without a profile id
+// cannot be attributed to anyone and is rejected rather than grouped by name.
 export function summarizeStudentOperations(assignments = [], now = new Date(), questions = []) {
   const byStudent = new Map();
-  const ensureRow = (name) => {
-    if (!byStudent.has(name)) {
-      byStudent.set(name, { name, total: 0, label: '', status: '', priority: Infinity, counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0, questions: 0 }, nextAction: '', items: [] });
+  const ensureRow = (source, profile) => {
+    const profileId = source?.student_id;
+    if (typeof profileId !== 'string' || profileId === '') throw new Error('student operations need a profile id');
+    if (!byStudent.has(profileId)) {
+      byStudent.set(profileId, { profileId, name: profile?.name || '학생', total: 0, label: '', status: '', priority: Infinity, counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0, questions: 0 }, nextAction: '', items: [] });
     }
-    return byStudent.get(name);
+    return byStudent.get(profileId);
   };
   for (const assignment of assignments) {
     const meta = adminWorkflowMeta(assignment, now);
     if (!meta.actionRequired && meta.status !== 'submitted') continue;
     const profile = normalizeRelation(assignment?.profiles)[0];
-    const name = profile?.name || '학생';
-    const row = ensureRow(name);
+    const row = ensureRow(assignment, profile);
     row.total += 1;
     if (Object.hasOwn(row.counts, meta.status)) row.counts[meta.status] += 1;
     row.items.push({ priority: meta.priority, text: `${meta.label} · ${assignment.title || '과제'}` });
@@ -228,8 +232,7 @@ export function summarizeStudentOperations(assignments = [], now = new Date(), q
   for (const question of normalizeRelation(questions)) {
     const profile = normalizeRelation(question?.profiles)[0];
     if (!isActiveProfile(profile)) continue;
-    const name = profile.name || '학생';
-    const row = ensureRow(name);
+    const row = ensureRow(question, profile);
     row.total += 1;
     row.counts.questions += 1;
     if (6 < row.priority) {
@@ -247,7 +250,8 @@ export function summarizeStudentOperations(assignments = [], now = new Date(), q
       const orderedItems = items.sort((a, b) => a.priority - b.priority).map((item) => item.text);
       return { ...row, items: orderedItems, visibleItems: orderedItems.slice(0, 3), hiddenItemCount: Math.max(0, orderedItems.length - 3) };
     })
-    .sort((a, b) => a.priority - b.priority || b.total - a.total || a.name.localeCompare(b.name, 'ko'))
+    .sort((a, b) => a.priority - b.priority || b.total - a.total || a.name.localeCompare(b.name, 'ko')
+      || (a.profileId < b.profileId ? -1 : a.profileId > b.profileId ? 1 : 0))
     .map(({ priority, ...row }) => row);
 }
 

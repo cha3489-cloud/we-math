@@ -42,9 +42,9 @@ describe('portal review v2 security and workflow', () => {
     const student = read('src/portal/student.js');
     expect(admin).toContain("supabase.from('assignments').select(QUEUE_SELECT)");
     expect(admin).toContain('submissions(id,attempt_no,status,body,file_paths,submitted_at)');
-    expect(admin).toContain('const nextQueue = reviewQueue(activeAssignments)');
+    expect(admin).toContain('const homeQueue = reviewQueue(populationRows(population.eligible))');
     expect(admin).toContain("order('id').limit(pageSize)");
-    expect(admin).toContain('collectKeysetPages(fetchQueuePage, REMOTE_PAGE_SIZE)');
+    expect(admin).toContain('collectIdKeyset(fetchQueuePage, REMOTE_PAGE_SIZE)');
     expect(read('src/portal/domain.js')).toContain('return rows.sort');
     expect(admin).not.toContain('.limit(100);');
     const adminHtml = read('admin/index.html');

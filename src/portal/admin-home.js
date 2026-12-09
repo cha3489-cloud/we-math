@@ -1,9 +1,12 @@
-// 홈 · 전체 지표: academy-wide KPIs computed only from data the admin already loads —
-// the admin_today_operations snapshot, the existing assignment/question operations summary, the
-// exact open-question count and the canonical student registry. No extra RPC, no direct private
-// table access and no sample numbers: a value the sources cannot prove is shown as a state, not a number.
+// 홈 · 전체 지표: academy-wide KPIs. The canonical source is the versioned, server-derived
+// admin_home_snapshot_v1 RPC (validated by admin-home-snapshot.js). Only while a database has not
+// received that migration yet (the exact missing-RPC error) does the home fall back to the legacy
+// client-derived sources: the admin_today_operations snapshot, the assignment/question operations
+// summary, the exact open-question count and the student registry. No sample numbers: a value the
+// sources cannot prove is shown as a state, not a number.
 import { buildOperationsBuckets } from './operations-dashboard.js';
 import { isOpsBackendMissing } from './kiosk-operations.js';
+import { AdminHomeSnapshotContractError, isAdminHomeSnapshotMissing, safeSum } from './admin-home-snapshot.js';
 
 export const HOME_METRIC_KEYS = ['enrolled', 'sessionsToday', 'missing', 'checkout', 'submitted', 'revisionOverdue', 'questions', 'studentsNeedingAction'];
 const SOURCE_OF = {
@@ -11,8 +14,8 @@ const SOURCE_OF = {
   submitted: 'summary', revisionOverdue: 'summary', questions: 'questions', studentsNeedingAction: 'summary',
 };
 const ACTIONS = [
-  { key: 'missing', label: '출석 미확인', source: 'snapshot', view: 'today-attendance', target: '' },
-  { key: 'checkout', label: '하원 확인 필요', source: 'snapshot', view: 'today-attendance', target: '' },
+  { key: 'missing', label: '출석 미확인', source: 'snapshot', view: 'today-attendance', target: '', filter: 'missing' },
+  { key: 'checkout', label: '하원 확인 필요', source: 'snapshot', view: 'today-attendance', target: '', filter: 'checkout_needed' },
   { key: 'principalCheck', label: '원장 확인 필요', source: 'summary', view: 'manage', target: 'action', filter: 'principal_check' },
   { key: 'submitted', label: '제출 검토 대기', source: 'summary', view: 'review', target: '' },
   { key: 'revision', label: '수정 대기', source: 'summary', view: 'manage', target: 'action', filter: 'needs_revision' },
@@ -33,9 +36,9 @@ const STATE_COPY = {
 
 // A count is only known when the source returned a non-negative integer; anything else is unknown
 // (null), which is distinct from a legitimate zero.
-const knownCount = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+const knownCount = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const sumKnown = (...values) => (values.every((value) => value !== null) ? values.reduce((a, b) => a + b, 0) : null);
+const sumKnown = (...values) => (values.every((value) => value !== null) ? safeSum(values) : null);
 const uniqueBy = (rows, key) => new Set(rows.map((row) => row[key])).size === rows.length;
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -56,16 +59,18 @@ const isSessionRow = (row) => isObject(row)
     || (Array.isArray(row.open_followups) && row.open_followups.every((kind) => FOLLOWUP_KINDS.includes(kind))));
 const sessionRowsOrNull = (value) => (Array.isArray(value) && value.every(isSessionRow) && uniqueBy(value, 'attendance_id') ? value : null);
 
-// studentItems are produced locally by summarizeStudentOperations: one row per student name whose
-// total is the sum of its known per-kind counts.
+// studentItems are produced locally by summarizeStudentOperations: one row per student account
+// (profile UUID; two students may share a display name) whose total is the sum of its known
+// per-kind counts.
 const STUDENT_ITEM_COUNT_KEYS = ['principal_check', 'submitted', 'needs_revision', 'overdue', 'questions'];
 const isStudentItem = (row) => isObject(row)
+  && nonEmptyString(row.profileId)
   && nonEmptyString(row.name)
   && knownCount(row.total) !== null
   && isObject(row.counts)
   && STUDENT_ITEM_COUNT_KEYS.every((key) => knownCount(row.counts[key]) !== null)
-  && row.total === STUDENT_ITEM_COUNT_KEYS.reduce((sum, key) => sum + row.counts[key], 0);
-const studentItemCount = (value) => (Array.isArray(value) && value.every(isStudentItem) && uniqueBy(value, 'name') ? value.length : null);
+  && row.total === safeSum(STUDENT_ITEM_COUNT_KEYS.map((key) => row.counts[key]));
+const studentItemCount = (value) => (Array.isArray(value) && value.every(isStudentItem) && uniqueBy(value, 'profileId') ? value.length : null);
 
 function sourceState(source) {
   if (!source || source.status === 'loading') return 'loading';
@@ -168,7 +173,7 @@ export function computeHomeMetrics({ snapshot, summary, questions, registry }, n
     const state = states[source];
     if (state !== 'ready') return { ...action, status: state, count: null };
     const total = actionCounts[action.key];
-    if (!Number.isInteger(total)) return { ...action, status: 'invalid', count: null };
+    if (!Number.isSafeInteger(total)) return { ...action, status: 'invalid', count: null };
     return { ...action, status: total > 0 ? 'todo' : 'done', count: total };
   });
 
@@ -178,15 +183,70 @@ export function computeHomeMetrics({ snapshot, summary, questions, registry }, n
   return { metrics, actions, students };
 }
 
+// Home KPI / action → canonical metric key of contract admin_home_snapshot.v1.
+const CANONICAL_ACTION_METRIC = {
+  missing: 'attendance_missing', checkout: 'checkout_needed', principalCheck: 'assignments_principal_check',
+  submitted: 'assignments_submitted', revision: 'assignments_needs_revision', overdue: 'assignments_overdue',
+  questions: 'questions_open', students: 'students_needing_action',
+};
+const CANONICAL_STATES = ['loading', 'error', 'invalid'];
+
+// Maps a canonical snapshot source ({ status, data } where data is the output of
+// parseAdminHomeSnapshot) onto the exact model the home already renders. Every non-ready state
+// applies to every card, action and the student panel at once: one source, one state.
+function homeInState(state) {
+  return {
+    metrics: Object.fromEntries(HOME_METRIC_KEYS.map((key) => [key, { status: state, value: null, detail: STATE_COPY[state] }])),
+    actions: ACTIONS.map(({ source: _source, ...action }) => ({ ...action, status: state, count: null })),
+    students: { status: state, counts: null, excludedTest: 0 },
+  };
+}
+
+export function computeHomeFromSnapshot(source) {
+  const state = source?.status === 'ready' ? 'ready' : CANONICAL_STATES.includes(source?.status) ? source.status : 'error';
+  if (state !== 'ready') return homeInState(state);
+  const m = source.data.metrics;
+  const counts = Object.fromEntries(STUDENT_STATUSES.map((status) => [status, m[`students_${status}`].count]));
+  const excludedTest = safeSum(STUDENT_STATUSES.map((status) => m[`students_${status}`].excludedTest));
+  const revision = m.assignments_needs_revision.count;
+  const overdue = m.assignments_overdue.count;
+  const revisionOverdue = safeSum([revision, overdue]);
+  // A sum the browser cannot represent exactly is never rendered as a rounded number.
+  if (excludedTest === null || revisionOverdue === null) return homeInState('invalid');
+  const entries = {
+    enrolled: [counts.active, excludedTest ? `가상 테스트 ${excludedTest}명 제외` : '학생 운영대장 기준'],
+    sessionsToday: [m.sessions_today.count, '취소된 수업 제외'],
+    missing: [m.attendance_missing.count, '지난 미처리 포함'],
+    checkout: [m.checkout_needed.count, '지난 미처리 포함'],
+    submitted: [m.assignments_submitted.count, '오래된 제출부터 검토'],
+    revisionOverdue: [revisionOverdue, `수정 대기 ${revision} · 미제출 지연 ${overdue}`],
+    questions: [m.questions_open.count, '답변 대기'],
+    studentsNeedingAction: [m.students_needing_action.count, '과제·질문 기준'],
+  };
+  return {
+    metrics: Object.fromEntries(HOME_METRIC_KEYS.map((key) => [key, { status: 'ready', value: entries[key][0], detail: entries[key][1] }])),
+    actions: ACTIONS.map(({ source: _source, ...action }) => {
+      const count = m[CANONICAL_ACTION_METRIC[action.key]].count;
+      return { ...action, status: count > 0 ? 'todo' : 'done', count };
+    }),
+    students: { status: 'ready', counts, excludedTest },
+  };
+}
+
 export function bindAdminHome(document, {
   loaders, readRegistry = () => null, isCurrent = () => true, now = () => new Date(), onNavigate = () => {},
+  onCanonicalReferenceTime = () => {},
 }) {
   const byId = (id) => document.getElementById(id);
   // With a registry loader the canonical registry is reloaded on every home refresh (under the
   // same generation guard); without one the home only reads the registry's local state.
   const sourceKeys = ['snapshot', 'summary', 'questions', ...(typeof loaders.registry === 'function' ? ['registry'] : [])];
   const loadingSources = () => Object.fromEntries(sourceKeys.map((key) => [key, { status: 'loading' }]));
-  const state = { generation: 0, sources: loadingSources() };
+  const hasCanonical = typeof loaders.canonical === 'function';
+  // mode 'canonical' renders state.canonical only; 'legacy' renders the per-source fallback.
+  const state = {
+    generation: 0, mode: hasCanonical ? 'canonical' : 'legacy', canonical: { status: 'loading' }, sources: loadingSources(),
+  };
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -208,6 +268,7 @@ export function bindAdminHome(document, {
   }
 
   function renderActions(actions) {
+    const publication = state.generation;
     const items = actions.map((action) => {
       const item = el('li', 'home-action');
       item.dataset.homeAction = action.key;
@@ -216,7 +277,10 @@ export function bindAdminHome(document, {
         const button = el('button', 'home-action-open');
         button.type = 'button';
         button.append(el('span', 'home-action-label', action.label), el('strong', 'home-action-count', `${action.count}건`), el('span', 'home-action-go', '바로 처리'));
-        button.addEventListener('click', () => onNavigate(action.view, action.target, { filter: action.filter || '', launcher: button }));
+        button.addEventListener('click', () => {
+          if (!button.isConnected || publication !== state.generation || !isCurrent()) return;
+          onNavigate(action.view, action.target, { filter: action.filter || '', launcher: button });
+        });
         item.append(button);
       } else {
         const copy = action.status === 'done' ? '완료' : STATE_COPY[action.status] || '확인할 수 없습니다';
@@ -248,7 +312,21 @@ export function bindAdminHome(document, {
     note.textContent = students.excludedTest ? `가상 테스트 학생 ${students.excludedTest}명은 제외했습니다.` : '학생 운영대장 기준입니다.';
   }
 
+  const CANONICAL_STATUS_COPY = {
+    loading: '최신 운영 지표를 불러오는 중입니다.',
+    error: '운영 지표를 불러오지 못했습니다. 새로고침해 주세요. 이전 숫자는 표시하지 않습니다.',
+    invalid: '운영 지표 응답을 확인할 수 없어 표시하지 않았습니다. 새로고침해 주세요.',
+  };
+  function renderCanonical() {
+    const result = computeHomeFromSnapshot(state.canonical);
+    renderMetrics(result.metrics);
+    renderActions(result.actions);
+    renderStudents(result.students);
+    byId('adminHomeStatus').textContent = CANONICAL_STATUS_COPY[result.students.status] || '';
+  }
+
   function render() {
+    if (state.mode === 'canonical') { renderCanonical(); return; }
     const registry = state.sources.registry || readRegistry();
     const result = computeHomeMetrics({ ...state.sources, registry }, now());
     renderMetrics(result.metrics);
@@ -266,6 +344,32 @@ export function bindAdminHome(document, {
     const generation = ++state.generation;
     const current = () => generation === state.generation && isCurrent();
     if (!current()) return false;
+    if (hasCanonical) {
+      state.mode = 'canonical';
+      state.canonical = { status: 'loading' };
+      onCanonicalReferenceTime(null);
+      render();
+      let next;
+      try {
+        next = { status: 'ready', data: await loaders.canonical() };
+      } catch (error) {
+        // Only the exact "RPC not deployed yet" error may fall back; a contract violation is
+        // 확인 불가 and every other failure (permission, network, SQL) stays a visible error.
+        next = isAdminHomeSnapshotMissing(error) ? null
+          : { status: error instanceof AdminHomeSnapshotContractError ? 'invalid' : 'error', error };
+      }
+      // A response from an older refresh, or one that arrives after the operator left the home,
+      // neither publishes nor starts the fallback.
+      if (!current()) return false;
+      if (next) {
+        state.canonical = next;
+        onCanonicalReferenceTime(next.status === 'ready' ? next.data.generatedAt : null);
+        render();
+        return true;
+      }
+      state.mode = 'legacy';
+      onCanonicalReferenceTime(null);
+    }
     state.sources = loadingSources();
     render();
     await Promise.all(Object.keys(state.sources).map(async (key) => {
