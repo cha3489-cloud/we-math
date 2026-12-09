@@ -100,11 +100,9 @@ function initForm() {
   const form = document.getElementById('consultationForm');
   const submitButton = document.getElementById('formSubmit');
   if (!form || !submitButton) return;
-  const submissionStorageKey = 'sequence-consultation-submission-id';
-  // The submission id is the server idempotency key: it is reused only while the content is
-  // identical. An id restored from this tab (content unknown) is adopted once.
-  const storedSubmissionId = sessionStorage.getItem(submissionStorageKey);
-  let pending = storedSubmissionId ? { id: storedSubmissionId, fingerprint: null } : null;
+  // Keep the server idempotency key only in memory. A reload starts a fresh submission; no
+  // browser storage is required or permitted for this form.
+  let pending = null;
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -134,7 +132,6 @@ function initForm() {
       website: document.getElementById('f-website').value,
     };
     pending = requestIdFor(pending, content, () => crypto.randomUUID());
-    sessionStorage.setItem(submissionStorageKey, pending.id);
     const body = { ...content, submissionId: pending.id };
 
     submitButton.disabled = true;
@@ -148,14 +145,12 @@ function initForm() {
       if (!data?.ok) throw new Error('consultation intake failed');
       form.reset();
       pending = null;
-      sessionStorage.removeItem(submissionStorageKey);
       showToast('✅ 상담 신청이 접수되었습니다. 확인 후 연락드리겠습니다.');
     } catch (error) {
       const failure = await error?.context?.clone?.().json().catch(() => null);
       if (failure?.conflict === true) {
         // The id was already used for different content: never resend it with this content.
         pending = null;
-        sessionStorage.removeItem(submissionStorageKey);
         showToast('⚠️ 내용이 변경되어 새 신청으로 접수해야 합니다. 내용을 확인한 뒤 다시 신청해주세요.', 6000);
       } else {
         showToast('❌ 상담 신청이 접수되지 않았습니다. 잠시 후 다시 시도하거나 010-2496-4031로 문자를 남겨주세요.', 6000);

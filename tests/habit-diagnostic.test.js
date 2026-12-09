@@ -104,6 +104,7 @@ describe('15-question habit diagnostic intake', () => {
     expect(source).toContain("kind: 'habit-diagnostic'");
     expect(source).toContain("supabase.functions.invoke('consultation-intake'");
     expect(source).toContain('privacyConsent:');
-    expect(source).toContain('sessionStorage');
+    expect(source).not.toContain('sessionStorage');
+    expect(source).toContain('state.pendingSubmissionId');
   });
 });

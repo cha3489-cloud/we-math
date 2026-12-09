@@ -12,15 +12,15 @@ const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolv
 
 const snapshot = () => ({
   sessions: [
-    { attendance_id: 'r1', student_id: 's1', student_name: '<i>가나다</i>', grade: '중2', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', status: 'scheduled', open_followups: ['missing'], exception: null, plan_status: null, messages: [] },
-    { attendance_id: 'r2', student_id: 's2', student_name: '라마바', grade: '중1', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', status: 'late', checked_in_at: '2099-11-16T07:05:00.000Z', open_followups: [], exception: null, plan_status: 'published', messages: [{ type: 'late', status: 'sent', dry_run: true }] },
-    { attendance_id: 'r3', student_id: 's3', student_name: '사아자', grade: '중3', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', status: 'scheduled', open_followups: [], exception: { id: 'e1', type: 'planned_absence', status: 'active' }, plan_status: null, messages: [] },
+    { attendance_id: 'r1', student_id: 's1', student_name: '<i>가나다</i>', grade: '중2', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', missing_after_minutes: 15, status: 'scheduled', checked_in_at: null, checked_out_at: null, open_followups: ['missing'], exception: null, plan_status: null, messages: [] },
+    { attendance_id: 'r2', student_id: 's2', student_name: '라마바', grade: '중1', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', missing_after_minutes: 15, status: 'late', checked_in_at: '2099-11-16T07:05:00.000Z', checked_out_at: null, open_followups: [], exception: null, plan_status: 'published', messages: [{ type: 'late', status: 'sent', dry_run: true }] },
+    { attendance_id: 'r3', student_id: 's3', student_name: '사아자', grade: '중3', class_name: '반A', starts_at: '2099-11-16T07:00:00.000Z', ends_at: '2099-11-16T08:30:00.000Z', session_status: 'scheduled', missing_after_minutes: 15, status: 'scheduled', checked_in_at: null, checked_out_at: null, open_followups: [], exception: { id: 'e1', type: 'planned_absence', status: 'active' }, plan_status: null, messages: [] },
   ],
   failed_messages: [{ id: 'm1', student_name: '차카타', message_type: 'absent', failure_code: 'retry_exhausted', manual_followup_at: null }],
   makeup_drafts: [{ batch_id: 'b1', student_name: '사아자', origin: 'planned_absence', status: 'draft', options: [1, 2, 3].map((n) => ({ id: 'o' + n, starts_at: `2099-11-1${6 + n}T07:00:00.000Z`, ends_at: `2099-11-1${6 + n}T08:00:00.000Z`, sort_order: n })) }],
 });
 
-function setup({ rpc = {}, issueAttendanceCode, readAttendanceCode, copyText, students = [] } = {}) {
+function setup({ rpc = {}, issueAttendanceCode, readAttendanceCode, copyText, students = [], snapshotAsOf } = {}) {
   const dom = new JSDOM(adminHtml, { pretendToBeVisual: true });
   const { document } = dom.window;
   const calls = [];
@@ -40,7 +40,7 @@ function setup({ rpc = {}, issueAttendanceCode, readAttendanceCode, copyText, st
       return builder;
     }),
   };
-  const ops = bindTodayOperations(document, { client, issueAttendanceCode, readAttendanceCode, copyText, isCurrent: () => true, now: () => NOW });
+  const ops = bindTodayOperations(document, { client, issueAttendanceCode, readAttendanceCode, copyText, isCurrent: () => true, now: () => NOW, snapshotAsOf: snapshotAsOf || (() => null) });
   return { document, client, calls, ops, responses };
 }
 const $ = (d, id) => d.getElementById(id);
@@ -107,6 +107,49 @@ describe('admin today operations', () => {
     document.querySelector('[data-bucket="planned_exceptions"]').click();
     expect(document.querySelector('#todayOpsList article').textContent).toContain('사전 결석');
     expect(document.querySelector('#todayOpsList article').textContent).toContain('자동 알림 제외');
+  });
+
+  // Same population as the Home 출석 미확인 / 하원 확인 필요 counts: test-data rows never sit in an
+  // operational bucket; they stay usable in their own 가상 테스트 bucket.
+  it('keeps 가상 테스트 rows out of the operational buckets and lists them, still actionable, in their own bucket', async () => {
+    const flagged = snapshot();
+    flagged.sessions = flagged.sessions.map((row) => ({ ...row, is_test_data: false }));
+    flagged.sessions.push({ ...flagged.sessions[0], attendance_id: 'rt', student_id: 'st', student_name: '가상 학생', is_test_data: true });
+    flagged.unresolved_sessions = [];
+    const split = { total: 0, missing: 0, planned_exceptions: 0, present: 0, late: 0, absent: 0, checkout_needed: 0, plan_missing: 0 };
+    flagged.queues = { unresolved_sessions: { ...split, excluded_test: split, has_more: false, next_cursor: null } };
+    const { document } = setup({ rpc: { admin_today_operations: { data: flagged, error: null } } });
+    await flush();
+    expect(countOf(document, 'missing')).toBe('1');
+    expect(countOf(document, 'test_data')).toBe('1');
+    expect(document.querySelector('[data-bucket="test_data"]').textContent).toContain('가상 테스트');
+    document.querySelector('[data-bucket="missing"]').click();
+    expect([...document.querySelectorAll('#todayOpsList article h4')].map((h) => h.textContent)).toEqual(['<i>가나다</i>']);
+    document.querySelector('[data-bucket="test_data"]').click();
+    const cards = document.querySelectorAll('#todayOpsList article');
+    expect([...cards].map((card) => card.querySelector('h4').textContent)).toEqual(['가상 학생']);
+    expect(cardButton(document, '수동 등원')).toBeTruthy();
+    expect($(document, 'todayOpsError').textContent).toBe('');
+  });
+
+  it('shows no attendance bucket number when the test-data split is partial or malformed', async () => {
+    const broken = snapshot();
+    broken.sessions = broken.sessions.map((row, index) => (index === 0 ? row : { ...row, is_test_data: false }));
+    const { document } = setup({ rpc: { admin_today_operations: { data: broken, error: null } } });
+    await flush();
+    for (const key of ['missing', 'late', 'planned_exceptions']) expect(countOf(document, key), key).toBe('—');
+    document.querySelector('[data-bucket="missing"]').click();
+    expect(document.querySelectorAll('#todayOpsList article')).toHaveLength(0);
+    expect($(document, 'todayOpsError').textContent).toContain('가상 테스트 구분');
+    // Messages are not split by population and keep working.
+    expect(countOf(document, 'message_failed')).toBe('1');
+  });
+
+  it('keeps the old population and no 가상 테스트 bucket for a backend before the split', async () => {
+    const { document } = setup();
+    await flush();
+    expect(document.querySelector('[data-bucket="test_data"]')).toBeNull();
+    expect(countOf(document, 'missing')).toBe('1');
   });
 
   it('labels a failed daily report in the failed-message queue without exposing body or edit controls', async () => {
@@ -618,6 +661,61 @@ describe('admin today operations', () => {
     await flush();
     expect($(denied.document, 'todayOpsNotice').hidden).toBe(true);
     expect($(denied.document, 'todayOpsError').textContent).toBe('admin required');
+  });
+
+  it('fails closed and removes prior actionable attendance UI after a current database or network error', async () => {
+    const { document, responses, ops } = setup();
+    await flush();
+    document.querySelector('[data-bucket="missing"]').click();
+    expect(countOf(document, 'missing')).toBe('1');
+    expect(document.querySelectorAll('#todayOpsList article')).toHaveLength(1);
+    expect(document.querySelectorAll('#todayOpsList button').length).toBeGreaterThan(0);
+    const detachedArrival = cardButton(document, '수동 등원');
+    responses.admin_today_operations = { data: null, error: { code: '08006', message: 'network down' } };
+    await ops.refresh();
+    expect($(document, 'todayOpsError').textContent).toContain('network down');
+    expect($(document, 'todayOpsCounts').children).toHaveLength(0);
+    expect($(document, 'todayOpsList').children).toHaveLength(0);
+    expect($(document, 'todayOpsMore').hidden).toBe(true);
+    detachedArrival.click();
+    expect($(document, 'todayOpsActionForm').hidden).toBe(true);
+  });
+
+  it('retires connected mutation controls synchronously when a current refresh starts', async () => {
+    let loads = 0;
+    let settle;
+    const { document, ops } = setup({ rpc: {
+      admin_today_operations: () => {
+        loads += 1;
+        if (loads === 1) return { data: snapshot(), error: null };
+        return new Promise((resolveFn) => { settle = resolveFn; });
+      },
+    } });
+    await flush();
+    document.querySelector('[data-bucket="missing"]').click();
+    const staleArrival = cardButton(document, '수동 등원');
+    expect(staleArrival.isConnected).toBe(true);
+    const pending = ops.refresh();
+    expect(staleArrival.isConnected).toBe(false);
+    staleArrival.click();
+    expect($(document, 'todayOpsActionForm').hidden).toBe(true);
+    await flush();
+    expect(settle).toBeTypeOf('function');
+    settle({ data: snapshot(), error: null });
+    await pending;
+  });
+
+  it('pins a Home-opened attendance destination to the canonical snapshot instant', async () => {
+    const asOf = '2099-11-16T14:59:59.000Z';
+    const pinned = setup({
+      snapshotAsOf: () => asOf,
+      rpc: { admin_today_operations_v1: { data: snapshot(), error: null } },
+    });
+    await flush();
+    expect(pinned.calls[0]).toEqual(['admin_today_operations_v1', { p_as_of: asOf }]);
+    expect(pinned.calls.some(([name]) => name === 'admin_run_attendance_followups')).toBe(false);
+    expect(pinned.calls.some(([name]) => name === 'admin_today_operations')).toBe(false);
+    expect(countOf(pinned.document, 'missing')).toBe('1');
   });
 
   it('shows teacher confirmation only after the student has submitted completion', () => {
@@ -1140,6 +1238,26 @@ describe('admin today operations · draft parent messages', () => {
     await flush();
     expect($(document, 'todayOpsResult').textContent).toBe('알림을 발송하지 않도록 취소했습니다.');
     expect(loads).toBe(loadsBefore + 1);
+  });
+
+  it('keeps pagination pinned to the same canonical Home instant', async () => {
+    const asOf = '2099-11-16T14:59:59.000Z';
+    const { document, calls } = setup({
+      snapshotAsOf: () => asOf,
+      rpc: {
+        admin_today_operations_v1: { data: draftSnapshot([d1], 2), error: null },
+        admin_operations_queue_page_v1: { data: { items: [d2], has_more: false, next_cursor: null }, error: null },
+      },
+    });
+    await flush();
+    document.querySelector('[data-bucket="message_draft"]').click();
+    $(document, 'todayOpsMore').click();
+    await flush();
+    expect(calls.find((call) => call[0] === 'admin_operations_queue_page_v1')[1]).toEqual({
+      p_queue: 'draft_messages', p_cursor: 'draft-cursor-1', p_as_of: asOf,
+    });
+    expect(calls.some(([name]) => name === 'admin_operations_queue_page')).toBe(false);
+    expect([...document.querySelectorAll('#todayOpsList article')]).toHaveLength(2);
   });
 
   it('pages the draft queue through the keyset RPC', async () => {

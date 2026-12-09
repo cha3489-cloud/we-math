@@ -79,9 +79,8 @@ describe('consultation form UI', () => {
     expect(source).toContain('submitButton.disabled = true');
     expect(source).toContain('form.reset();');
     expect(source).toContain('AbortSignal.timeout(15_000)');
-    expect(source).toContain("sessionStorage.getItem(submissionStorageKey)");
-    expect(source).toContain('sessionStorage.setItem(submissionStorageKey, pending.id)');
-    expect(source.indexOf('form.reset();')).toBeLessThan(source.indexOf('sessionStorage.removeItem(submissionStorageKey)'));
+    expect(source).not.toContain('sessionStorage');
+    expect(source).toContain('let pending = null');
     expect(source.indexOf('if (error) throw error')).toBeLessThan(source.indexOf('form.reset();'));
     expect(source).toContain('catch (error)');
     expect(source).toContain('접수되지 않았습니다');

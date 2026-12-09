@@ -273,9 +273,10 @@ describe('admin device management', () => {
     buttonIn(items[1], '기기 해지').click();
     await flush();
     expect(calls.find((c) => c[0] === 'admin_revoke_learning_plan_device')[1]).toEqual({ p_device_id: 'd1' });
-    buttonIn(items[0], '기기 해지').click();
+    const refreshedItems = [...document.querySelectorAll('#todayOpsDeviceList li')];
+    buttonIn(refreshedItems[0], '기기 해지').click();
     await flush();
     expect(calls.find((c) => c[0] === 'admin_revoke_kiosk_device')[1]).toEqual({ p_device_id: 'k1' });
-    expect(buttonIn(items[3], '기기 해지')).toBeFalsy();
+    expect(buttonIn([...document.querySelectorAll('#todayOpsDeviceList li')][3], '기기 해지')).toBeFalsy();
   });
 });

@@ -31,7 +31,6 @@ const DOMAIN_KEYS = Object.keys(DOMAIN_CONTENT);
 const OPTIONS = ['전혀 아니다', '가끔 그렇다', '자주 그렇다', '항상 그렇다'];
 const GRADES = ['초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3'];
 const UNDER_14 = new Set(['초4', '초5', '초6', '중1']);
-const STORAGE_KEY = 'sequence-habit-diagnostic-submission-id';
 
 export function evaluateMathLearningCheck(answers) {
   const raw = Object.fromEntries(DOMAIN_KEYS.map((key) => [key, 0]));
@@ -286,8 +285,8 @@ export function initMathLearningCheck() {
       errorBox.textContent = '15개 질문에 모두 응답해주세요.';
       return;
     }
-    const submissionId = sessionStorage.getItem(STORAGE_KEY) || crypto.randomUUID();
-    sessionStorage.setItem(STORAGE_KEY, submissionId);
+    const submissionId = state.pendingSubmissionId || crypto.randomUUID();
+    state.pendingSubmissionId = submissionId;
     const body = {
       kind: 'habit-diagnostic',
       questionnaireVersion: QUESTIONNAIRE_VERSION,
@@ -309,13 +308,13 @@ export function initMathLearningCheck() {
       const { data, error } = await supabase.functions.invoke('consultation-intake', { body, signal: AbortSignal.timeout(15_000) });
       if (error || !data?.ok) throw error || new Error('habit diagnostic intake failed');
       state.info = { name: body.studentName.trim(), phone: body.parentPhone };
-      sessionStorage.setItem(STORAGE_KEY, crypto.randomUUID());
+      state.pendingSubmissionId = null;
       renderResult();
     } catch (error) {
       const failure = await error?.context?.clone?.().json().catch(() => null);
       if (failure?.conflict === true) {
         // The server bound this id to other (or unverifiable) content: never resend it.
-        sessionStorage.setItem(STORAGE_KEY, crypto.randomUUID());
+        state.pendingSubmissionId = null;
         errorBox.textContent = '이전 접수 번호를 사용할 수 없어 새로 접수해야 합니다. 저장 버튼을 눌러 다시 저장해주세요.';
       } else {
         errorBox.textContent = '저장하지 못했습니다. 입력 내용은 유지됩니다. 잠시 후 다시 시도하거나 010-2496-4031로 문자를 남겨주세요.';

@@ -21,7 +21,8 @@ export async function issueTestCode(db, studentId, code = String(400000 + (codeC
   return code;
 }
 
-const migrations = new URL('../../supabase/migrations/', import.meta.url);
+// import.meta.dirname (not import.meta.url) so the jsdom environment also reads from disk.
+const migrations = new URL('../../supabase/migrations/', `file://${import.meta.dirname}/`);
 export const ADMIN = '00000000-0000-0000-0000-0000000000a1';
 export const STUDENT_PROFILE = '00000000-0000-0000-0000-0000000000b1';
 export const OTHER_PROFILE = '00000000-0000-0000-0000-0000000000b2';
@@ -40,8 +41,8 @@ export const CHAIN = [
 // to anon, authenticated and service_role (ALTER DEFAULT PRIVILEGES), so a `revoke ... from public`
 // alone leaves them reachable in production. `supabaseDefaultPrivileges` reproduces that before the
 // chain runs so catalog tests see the real grants.
-export async function createOpsDb(extra = [], { supabaseDefaultPrivileges = false } = {}) {
-  const db = new PGlite();
+export async function createOpsDb(extra = [], { supabaseDefaultPrivileges = false, pglite = undefined } = {}) {
+  const db = new PGlite(pglite);
   await db.exec(`create role authenticated; create role anon; create role service_role;`);
   // PGlite 0.3 does not bundle pgcrypto. Production Supabase does, so provide only the
   // fully-qualified random-byte primitive used by the migration. Three core UUIDv4 values
@@ -154,6 +155,25 @@ export async function seedClass(db, { name = '가나다', capacity = 8 } = {}) {
   return { student, course, group, capacity };
 }
 
+// Under the jsdom test environment PGlite cannot locate its own assets (import.meta.url is not a
+// file: URL), so jsdom tests pass them explicitly: createOpsDb(chain, { pglite: await pgliteAssets() }).
+export async function pgliteAssets() {
+  const dist = new URL('../../node_modules/@electric-sql/pglite/dist/', `file://${import.meta.dirname}/`);
+  const [wasm, data] = await Promise.all([readFile(new URL('pglite.wasm', dist)), readFile(new URL('pglite.data', dist))]);
+  return { wasmModule: await WebAssembly.compile(wasm), fsBundle: new Blob([data]) };
+}
+
+// seedClass registers 가상 테스트 (is_test_data) students. Tests about the real operational
+// population flip them to real rows (owner connection, registry triggers bypassed for the fixture).
+export async function markStudentsReal(db) {
+  await db.exec(`set session_replication_role = replica`);
+  try {
+    await db.exec(`update public.students set is_test_data = false`);
+  } finally {
+    await db.exec(`set session_replication_role = origin`);
+  }
+}
+
 export const OPS_MIGRATIONS = [
   '20261115000000_kiosk_attendance_core.sql',
   '20261115010000_parent_message_outbox.sql',
@@ -175,4 +195,5 @@ export const OPS_MIGRATIONS = [
   '20261211000000_solapi_alimtalk_adapter.sql',
   '20261212000000_admin_attendance_code_retrieval.sql',
   '20261213000000_individual_recurring_schedules.sql',
+  '20261214000000_admin_home_snapshot_v1.sql',
 ];

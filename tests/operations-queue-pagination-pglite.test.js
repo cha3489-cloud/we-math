@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createOpsDb, seedClass, asActor, STUDENT_PROFILE, OPS_MIGRATIONS as SCHEDULER_MIGRATIONS } from './helpers/ops-db.js';
+import { createOpsDb, seedClass, asActor, markStudentsReal, STUDENT_PROFILE, OPS_MIGRATIONS as SCHEDULER_MIGRATIONS } from './helpers/ops-db.js';
 import { buildOperationsBuckets } from '../src/portal/operations-dashboard.js';
 
 let db;
@@ -22,6 +22,8 @@ describe('unresolved queue keyset pagination', () => {
     await db.query(`select public.admin_create_class_session($1, '2099-09-01T07:00:00Z', '2099-09-01T08:00:00Z', 8)`, [s2.group]);
     // Today's session stays complete in the initial snapshot.
     await db.query(`select public.admin_create_class_session($1, '2099-11-16T07:00:00Z', '2099-11-16T08:00:00Z', 8)`, [s.group]);
+    // seedClass registers 가상 테스트 students; these cards are about the real population.
+    await markStudentsReal(db);
 
     const snap = await snapshotFor('2099-11-16');
     expect(snap.page_size).toBe(50);
@@ -42,6 +44,7 @@ describe('unresolved queue keyset pagination', () => {
     // Card counts use the full aggregate, never just the loaded page.
     const { counts } = buildOperationsBuckets(snap, '2099-11-16T06:00:00Z');
     expect(counts.missing).toBe(61);
+    expect(counts.test_data).toBe(0);
 
     // Smaller pages prove exact boundaries.
     const p1 = await page('unresolved_sessions', null, '2099-11-16', 25);

@@ -22,9 +22,9 @@ const snapshot = () => ({
   unresolved_sessions: [], failed_messages: [], draft_messages: [], makeup_drafts: [], queues: {},
 });
 // Mirrors the summarizeStudentOperations row shape (name, total, counts with every known key).
-function studentItem(name, counts) {
+function studentItem(name, counts, profileId = 'p-' + name) {
   const total = Object.values(counts).reduce((sum, value) => (Number.isInteger(value) ? sum + value : sum), 0);
-  return { name, total, label: '', status: '', priority: 0, counts, nextAction: '', items: [], visibleItems: [], hiddenItemCount: 0 };
+  return { profileId, name, total, label: '', status: '', priority: 0, counts, nextAction: '', items: [], visibleItems: [], hiddenItemCount: 0 };
 }
 const summary = () => ({
   counts: { principal_check: 1, submitted: 2, needs_revision: 3, overdue: 1 },
@@ -127,6 +127,22 @@ describe('Phase C — fail-closed data boundaries', () => {
     expect(byKey(partial.actions).principalCheck).toMatchObject({ status: 'todo', count: 1 });
     expect(byKey(partial.actions).revision).toMatchObject({ status: 'todo', count: 3 });
     expect(byKey(partial.actions).overdue).toMatchObject({ status: 'invalid', count: null });
+  });
+
+  it('rejects unsafe legacy counts and derived sums instead of rendering rounded numbers', () => {
+    const unsafeCount = computeHomeMetrics({ ...base(), questions: ready(Number.MAX_SAFE_INTEGER + 1) }, NOW);
+    expect(unsafeCount.metrics.questions).toMatchObject(INVALID);
+    expect(byKey(unsafeCount.actions).questions).toMatchObject({ status: 'invalid', count: null });
+
+    const overflow = computeHomeMetrics({
+      ...base(),
+      summary: ready({
+        ...summary(),
+        counts: { principal_check: 0, submitted: 0, needs_revision: Number.MAX_SAFE_INTEGER, overdue: 1 },
+      }),
+    }, NOW);
+    expect(overflow.metrics.revisionOverdue).toMatchObject(INVALID);
+    expect(byKey(overflow.actions).revision).toMatchObject({ status: 'todo', count: Number.MAX_SAFE_INTEGER });
   });
 
   it('marks students needing action unknown when studentItems is null or not an array', () => {
@@ -282,7 +298,9 @@ describe('Phase E — studentItems must match the summarizeStudentOperations sha
       'negative count': [studentItem('A', counts({ overdue: -1, submitted: 2 }))],
       'string count': [{ name: 'A', total: 1, counts: counts({ submitted: '1' }) }],
       'total disagrees with counts': [{ name: 'A', total: 5, counts: counts() }],
-      'duplicate names': [studentItem('A', counts()), studentItem('A', counts())],
+      'duplicate profile ids': [studentItem('A', counts(), 'p-1'), studentItem('B', counts(), 'p-1')],
+      'missing profile id': [{ ...studentItem('A', counts()), profileId: undefined }],
+      'empty profile id': [studentItem('A', counts(), '')],
     };
     for (const [label, studentItems] of Object.entries(cases)) {
       const { metrics, actions } = computeHomeMetrics({ ...base(), summary: ready({ ...summary(), studentItems }) }, NOW);
@@ -290,6 +308,12 @@ describe('Phase E — studentItems must match the summarizeStudentOperations sha
       expect(byKey(actions).students, label).toMatchObject({ status: 'invalid', count: null });
       expect(metrics.submitted, label).toMatchObject({ status: 'ready', value: 2 });
     }
+  });
+
+  it('counts two students who share a display name as two (identity is the profile UUID)', () => {
+    const twins = [studentItem('김학생', { principal_check: 0, submitted: 1, needs_revision: 0, overdue: 0, questions: 0 }, 'p-1'), studentItem('김학생', { principal_check: 0, submitted: 1, needs_revision: 0, overdue: 0, questions: 0 }, 'p-2')];
+    const { metrics } = computeHomeMetrics({ ...base(), summary: ready({ ...summary(), studentItems: twins }) }, NOW);
+    expect(metrics.studentsNeedingAction).toMatchObject({ status: 'ready', value: 2 });
   });
 
   it('counts real producer-shaped rows and keeps an empty array as ready 0', () => {
@@ -514,7 +538,24 @@ describe('전체 지표 — DOM', () => {
     expect(button.textContent).toContain('3');
     button.click();
     ctx.document.querySelector('[data-home-action="missing"] button').click();
-    expect(ctx.navigations).toEqual([['manage', 'action', 'needs_revision'], ['today-attendance', '', '']]);
+    // 출석 미확인 opens exactly its bucket (missing) on 오늘 출결.
+    expect(ctx.navigations).toEqual([['manage', 'action', 'needs_revision'], ['today-attendance', '', 'missing']]);
+  });
+
+  it('retires detached Home action controls as soon as a newer refresh starts', async () => {
+    const ctx = setupDom();
+    const first = ctx.home.refresh();
+    resolveAll(ctx.queue, 0, { snapshot: snapshot(), summary: summary(), questions: 4 });
+    await first;
+    const detached = ctx.document.querySelector('[data-home-action="missing"] button');
+    const second = ctx.home.refresh();
+    expect(detached.isConnected).toBe(false);
+    detached.click();
+    expect(ctx.navigations).toEqual([]);
+    resolveAll(ctx.queue, 1, { snapshot: snapshot(), summary: summary(), questions: 4 });
+    await second;
+    detached.click();
+    expect(ctx.navigations).toEqual([]);
   });
 
   it('switches KPI tabs with click and arrow keys', () => {

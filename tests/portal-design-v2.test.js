@@ -33,9 +33,9 @@ describe('portal design v2', () => {
   it('links admin work lists to the count chips generated from their rendered rows', () => {
     expect(admin).toContain('id=actionItems class="cards action-items" aria-live=polite aria-describedby=actionSummaryCount');
     expect(admin).toContain('id=studentStatusItems class="cards student-status-items" aria-live=polite aria-describedby=studentStatusSummaryCount');
-    expect(adminJs).toContain("byId('actionSummaryCount').textContent = adminSummaryCountCopy('actions', rows)");
+    expect(adminJs).toContain("byId('actionSummaryCount').textContent = unavailable ? '확인 불가' : adminSummaryCountCopy('actions', rows)");
     expect(adminJs).toContain("byId('actionItems').replaceChildren(...rows.map(actionCard))");
-    expect(adminJs).toContain("byId('studentStatusSummaryCount').textContent = adminSummaryCountCopy('students', rows)");
+    expect(adminJs).toContain("byId('studentStatusSummaryCount').textContent = unavailable ? '확인 불가' : adminSummaryCountCopy('students', rows)");
     expect(adminJs).toContain("byId('studentStatusItems').replaceChildren(...rows.map(studentStatusCard))");
   });
 
@@ -76,7 +76,7 @@ describe('portal design v2', () => {
     expect(admin).toContain('id=studentStatusItems class="cards student-status-items" aria-live=polite');
     expect(admin).toContain('id=studentStatusSummaryCount');
     expect(admin).toContain('조치 학생 집계 중');
-    expect(adminJs).toContain("byId('studentStatusSummaryCount').textContent = adminSummaryCountCopy('students', rows)");
+    expect(adminJs).toContain("byId('studentStatusSummaryCount').textContent = unavailable ? '확인 불가' : adminSummaryCountCopy('students', rows)");
     expect(css).toContain('.student-status-count');
     expect(admin).toContain('id=userListPanel');
     expect(admin).toContain('id=workflowHistoryPanel');
@@ -87,9 +87,11 @@ describe('portal design v2', () => {
     expect(admin).toContain('id=workflowFilterClear');
     expect(adminJs).toContain('workflowStudentFilter');
     expect(adminJs).toContain('filterWorkflowsByStudent');
-    expect(adminJs).toContain('setWorkflowStudentFilter(safeStudentName)');
-    expect(adminJs).toContain('openStudentReview(safeStudentName)');
-    expect(adminJs).toContain('openStudentQuestions(safeStudentName)');
+    // Student card actions identify the student by profile UUID; the name is display copy only.
+    expect(adminJs).toContain('setWorkflowStudentFilter(entry.profileId, safeStudentName)');
+    expect(adminJs).toContain('openStudentReview(entry.profileId)');
+    expect(adminJs).toContain('openStudentQuestions(entry.profileId, safeStudentName)');
+    expect(adminJs).not.toMatch(/eq\('profiles\.name'/);
     expect(adminJs).toContain('questionStudentFilter');
     expect(adminJs).toContain('studentOperationSafeCounts');
     const studentStatusCardSource = adminJs.match(/function studentStatusCard[\s\S]*?\n}/)?.[0] || '';
@@ -109,12 +111,12 @@ describe('portal design v2', () => {
     expect(adminJs).toContain('fetchQuestionSummary');
     expect(admin).toContain('id=questionFilterStatus');
     expect(admin).toContain('id=questionFilterClear');
-    expect(adminJs).toContain('fetchOpenQuestionCount');
+    expect(adminJs).toContain('loadHomeOpenQuestionCount');
     expect(adminJs).toContain("switchAndScroll('questions', 'questionsList')");
     expect(read('src/portal/admin-home.js')).toContain("filter: 'principal_check'");
     expect(admin).toContain('id=actionSummaryCount');
     expect(admin).toContain('후속 확인 집계 중');
-    expect(adminJs).toContain("byId('actionSummaryCount').textContent = adminSummaryCountCopy('actions', rows)");
+    expect(adminJs).toContain("byId('actionSummaryCount').textContent = unavailable ? '확인 불가' : adminSummaryCountCopy('actions', rows)");
     expect(css).toContain('.action-summary-count');
     expect(adminJs).toContain('action-reason');
     expect(adminJs).toContain('action-next');
@@ -128,15 +130,16 @@ describe('portal design v2', () => {
     expect(css).toMatch(/@media\(max-width:640px\)[\s\S]*[.]action-card-actions button,[.]student-status-actions button\{width:100%;min-width:0/);
     expect(adminJs).toContain("byId('questionsSection').classList.toggle('question-section-filtered'");
     expect(css).toContain('.question-section-filtered');
-    expect(adminJs).toContain('setWorkflowStudentFilter(assignmentStudent(assignment))');
+    expect(adminJs).toContain('setWorkflowStudentFilter(assignment.student_id, assignmentStudent(assignment))');
     expect(adminJs).toContain('entry.reason');
     expect(adminJs).toContain('entry.nextAction');
     expect(adminJs).toContain('summarizeAdminWorkflows');
     expect(adminJs).toContain('REMOTE_PAGE_SIZE = 1000');
-    expect(adminJs).toContain('collectKeysetPages(fetchQueuePage, REMOTE_PAGE_SIZE)');
-    expect(adminJs).toContain('const nextQueue = reviewQueue(activeAssignments)');
+    expect(adminJs).toContain('collectIdKeyset(fetchQueuePage, REMOTE_PAGE_SIZE)');
+    // The Home population first (same as the 제출 검토 대기 count), 가상 테스트 entries apart after it.
+    expect(adminJs).toContain('const nextQueue = [...homeQueue, ...testQueue]');
     expect(adminJs).toContain('reconcileQueueSelection(current, nextQueue)');
-    expect(adminJs).toContain('collectKeysetPages(fetchOperationsSummaryPage, REMOTE_PAGE_SIZE)');
+    expect(adminJs).toContain('collectIdKeyset(fetchOperationsSummaryPage, REMOTE_PAGE_SIZE)');
     expect(adminJs).toContain("query = query.gt('id', cursor)");
     expect(adminJs).not.toContain('.limit(100);');
     expect(adminJs).not.toMatch(/OPERATIONS_SUMMARY_SELECT[\s\S]{0,500}[.]range\(/);

@@ -7,6 +7,7 @@ import { isCheckoutOverdue, isMissingAttendance } from '../kiosk/rules.js';
 export const DASHBOARD_BUCKETS = [
   'scheduled', 'present', 'late', 'missing', 'absent', 'checkout_needed',
   'plan_missing', 'message_failed', 'message_draft', 'planned_exceptions', 'planned_absence_drafts', 'makeup_followup',
+  'test_data',
 ];
 const SESSION_BUCKETS = ['scheduled', 'present', 'late', 'missing', 'absent', 'checkout_needed', 'plan_missing', 'planned_exceptions'];
 
@@ -16,6 +17,7 @@ export const QUEUE_KEYS = { unresolved_sessions: 'attendance_id', failed_message
 export const BUCKET_QUEUE = {
   present: 'unresolved_sessions', late: 'unresolved_sessions', missing: 'unresolved_sessions', absent: 'unresolved_sessions',
   checkout_needed: 'unresolved_sessions', plan_missing: 'unresolved_sessions', planned_exceptions: 'unresolved_sessions',
+  test_data: 'unresolved_sessions',
   message_failed: 'failed_messages', message_draft: 'draft_messages', planned_absence_drafts: 'makeup_drafts', makeup_followup: 'makeup_drafts',
 };
 
@@ -26,7 +28,11 @@ const sessionOf = (row) => ({
   starts_at: row.starts_at, ends_at: row.ends_at, status: row.session_status ?? 'scheduled',
   missing_after_minutes: row.missing_after_minutes,
 });
-const aggregate = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+const aggregate = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+const safeAdd = (left, right) => {
+  const value = left + right;
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+};
 const queueMeta = (snapshot, queue) => {
   const meta = snapshot?.queues?.[queue];
   return meta && typeof meta === 'object' ? meta : null;
@@ -51,16 +57,85 @@ function classifySessions(rows, now) {
   return lists;
 }
 
+// Test-data population (the same split the Home counts use: students.is_test_data).
+//   'partitioned' — every row carries a boolean is_test_data and the older aggregate carries the
+//                   excluded_test subset of each bucket: operational buckets show real rows only and
+//                   test rows get their own 'test_data' bucket.
+//   'legacy'      — a backend from before the split sends neither; every row is counted as before.
+//   'invalid'     — anything in between or malformed. No session bucket is shown (counts null),
+//                   never a number that might include or drop test rows silently.
+const UNRESOLVED_AGGREGATE_KEYS = ['total', ...SESSION_BUCKETS.filter((key) => key !== 'scheduled')];
+const isRow = (row) => Boolean(row) && typeof row === 'object' && !Array.isArray(row);
+const ATTENDANCE_STATUSES = new Set(['scheduled', 'present', 'late', 'absent', 'excused']);
+const SESSION_STATUSES = new Set(['scheduled', 'completed', 'cancelled']);
+const FOLLOWUP_KINDS = new Set(['missing', 'checkout_needed']);
+const EXCEPTION_STATUSES = new Set(['active', 'consumed', 'expired']);
+const PLAN_STATUSES = new Set(['draft', 'published']);
+const instant = (value) => (typeof value === 'string' ? Date.parse(value) : NaN);
+const nullableInstant = (value) => value === null || Number.isFinite(instant(value));
+function validPartitionedSessionRow(row) {
+  if (!isRow(row) || typeof row.attendance_id !== 'string' || row.attendance_id.trim() === ''
+    || typeof row.is_test_data !== 'boolean' || !ATTENDANCE_STATUSES.has(row.status)
+    || !SESSION_STATUSES.has(row.session_status)
+    || !Number.isFinite(instant(row.starts_at)) || !Number.isFinite(instant(row.ends_at))
+    || instant(row.ends_at) <= instant(row.starts_at)
+    || !Number.isInteger(row.missing_after_minutes) || row.missing_after_minutes < 0 || row.missing_after_minutes > 180
+    || !Array.isArray(row.open_followups)
+    || row.open_followups.some((kind) => !FOLLOWUP_KINDS.has(kind))
+    || new Set(row.open_followups).size !== row.open_followups.length
+    || !nullableInstant(row.checked_in_at) || !nullableInstant(row.checked_out_at)
+    || !(row.exception === null || (isRow(row.exception) && EXCEPTION_STATUSES.has(row.exception.status)))
+    || !(row.plan_status === null || PLAN_STATUSES.has(row.plan_status))) return false;
+  if (row.status === 'scheduled' && (row.checked_in_at !== null || row.checked_out_at !== null)) return false;
+  if ((row.status === 'present' || row.status === 'late') && row.checked_in_at === null) return false;
+  if ((row.status === 'absent' || row.status === 'excused') && (row.checked_in_at !== null || row.checked_out_at !== null)) return false;
+  if (row.checked_out_at !== null && (row.checked_in_at === null || instant(row.checked_out_at) < instant(row.checked_in_at))) return false;
+  return true;
+}
+function sessionPopulation(snapshot) {
+  const rawRows = [snapshot?.sessions, snapshot?.unresolved_sessions].flatMap((value) => (Array.isArray(value) ? value : []));
+  const meta = queueMeta(snapshot, 'unresolved_sessions');
+  const flagged = rawRows.some((row) => isRow(row) && Object.hasOwn(row, 'is_test_data'));
+  const hasSplit = Boolean(meta) && Object.hasOwn(meta, 'excluded_test');
+  if (!flagged && !hasSplit) return { kind: 'legacy' };
+  if (!rawRows.every(validPartitionedSessionRow)
+    || new Set(rawRows.map((row) => row.attendance_id)).size !== rawRows.length) return { kind: 'invalid' };
+  if (!meta) return { kind: 'invalid' };
+  const excluded = meta.excluded_test;
+  if (!isRow(excluded)) return { kind: 'invalid' };
+  for (const key of UNRESOLVED_AGGREGATE_KEYS) {
+    const value = aggregate(excluded[key]);
+    const all = aggregate(meta[key]);
+    if (value === null || all === null || value > all) return { kind: 'invalid' };
+  }
+  return { kind: 'partitioned', excluded };
+}
+
 export function buildOperationsBuckets(snapshot, now = new Date()) {
   const lists = {};
   const counts = {};
-  const today = classifySessions(asRows(snapshot?.sessions), now);
-  const older = classifySessions(asRows(snapshot?.unresolved_sessions), now);
+  const population = sessionPopulation(snapshot);
   const olderMeta = queueMeta(snapshot, 'unresolved_sessions');
-  for (const key of SESSION_BUCKETS) {
-    lists[key] = [...today[key], ...older[key]];
-    const total = aggregate(olderMeta?.[key]);
-    counts[key] = today[key].length + (total === null ? older[key].length : Math.max(total, older[key].length));
+  if (population.kind === 'invalid') {
+    for (const key of [...SESSION_BUCKETS, 'test_data']) { lists[key] = []; counts[key] = null; }
+  } else {
+    const split = population.kind === 'partitioned';
+    const isTest = (row) => split && row.is_test_data === true;
+    const todayRows = asRows(snapshot?.sessions);
+    const olderRows = asRows(snapshot?.unresolved_sessions);
+    const today = classifySessions(todayRows.filter((row) => !isTest(row)), now);
+    const older = classifySessions(olderRows.filter((row) => !isTest(row)), now);
+    const excluded = (key) => (split && population.excluded ? population.excluded[key] : 0);
+    for (const key of SESSION_BUCKETS) {
+      lists[key] = [...today[key], ...older[key]];
+      const total = aggregate(olderMeta?.[key]);
+      counts[key] = safeAdd(today[key].length, total === null ? older[key].length : Math.max(total - excluded(key), older[key].length));
+    }
+    const todayTest = todayRows.filter((row) => isTest(row) && (row.session_status ?? 'scheduled') !== 'cancelled');
+    const olderTest = olderRows.filter(isTest);
+    lists.test_data = [...todayTest, ...olderTest];
+    const testTotal = split && population.excluded ? population.excluded.total : null;
+    counts.test_data = safeAdd(todayTest.length, testTotal === null ? olderTest.length : Math.max(testTotal, olderTest.length));
   }
   lists.message_failed = asRows(snapshot?.failed_messages).filter((m) => !m.manual_followup_at);
   lists.message_draft = asRows(snapshot?.draft_messages).filter((m) => m.status === 'draft' || m.status === 'approved');
@@ -76,6 +151,7 @@ export function buildOperationsBuckets(snapshot, now = new Date()) {
   return {
     counts: Object.fromEntries(DASHBOARD_BUCKETS.map((key) => [key, counts[key]])),
     lists: Object.fromEntries(DASHBOARD_BUCKETS.map((key) => [key, lists[key]])),
+    population: population.kind,
   };
 }
 

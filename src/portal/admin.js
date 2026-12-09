@@ -19,6 +19,9 @@ import {
 import { validateInternalNote } from './admin-internal-notes.js';
 import { activateAdminView, bindAdminShell, createAdminNavigationGate, rememberAdminLauncher, studentSearchMatches } from './admin-shell.js';
 import { bindAdminHome } from './admin-home.js';
+import { createAdminHomeSnapshotRepository } from './admin-home-snapshot.js';
+import { ACCOUNT_LINK_EMBED, AdminPopulationError, AdminRowContractError, collectIdKeyset, orderByCreatedAt, partitionAccountRows } from './admin-population.js';
+import { assertLearningAssignments, assertQuestionRows } from './admin-learning-rows.js';
 import { areAttendanceBackendErrorsMissing, attendanceNextAction, isAttendanceBackendMissing } from './attendance.js';
 import { bindTodayOperations } from './kiosk-operations.js';
 import { bindSessionPilotAdmin } from './session-pilot-admin.js';
@@ -85,17 +88,23 @@ function isCurrentAdminNavigation(navigation) {
 // 오늘 할 일 상단: 입구 출석·미처리 후속·알림 실패·보강 초안 (같은 대상 집합에서 집계)
 let todayOperations = null;
 let todayOperationsNavigation = null;
-function refreshTodayOperations(navigation) {
+let todayOperationsAsOf = null;
+// bucket: the exact bucket a Home action opens (missing / checkout_needed); '' keeps the last one.
+function refreshTodayOperations(navigation, bucket = '', asOf = null) {
   todayOperationsNavigation = navigation;
+  todayOperationsAsOf = asOf;
   if (!todayOperations) {
     todayOperations = bindTodayOperations(document, {
       client: supabase,
       readAttendanceCode,
       isCurrent: () => isCurrentAdminNavigation(todayOperationsNavigation),
+      initialBucket: bucket,
+      classificationNow: () => todayOperationsAsOf === null ? new Date() : new Date(todayOperationsAsOf),
+      snapshotAsOf: () => todayOperationsAsOf,
     });
     return todayOperations.ready;
   }
-  return todayOperations.refresh();
+  return todayOperations.refresh({ bucket });
 }
 // 수업 개입 대기열(시범 운영, 기본 꺼짐): 대시보드 탭에서만 읽고, 같은 내비게이션 게이트를 쓴다.
 let sessionPilotAdmin = null;
@@ -143,19 +152,29 @@ function refreshConsultationSchedule(navigation) {
   }
   return consultationScheduleAdmin.refresh();
 }
-// 홈 · 전체 지표: read-only KPIs from the same sources the admin already uses — the
-// admin_today_operations snapshot RPC (no follow-up run), the assignment/question operations
-// summary, the exact open-question count and the canonical student registry state.
+// 홈 · 전체 지표: read-only KPIs. The canonical source is one versioned admin RPC
+// (admin_home_snapshot_v1, validated fail-closed). Only when that exact RPC is not deployed yet
+// does the home fall back to the legacy sources below — the admin_today_operations snapshot RPC
+// (no follow-up run), the assignment/question operations summary, the exact open-question count
+// and the canonical student registry state.
 let adminHome = null;
 let adminHomeNavigation = null;
+let adminHomeAsOf = null;
+const adminHomeSnapshot = createAdminHomeSnapshotRepository(supabase);
 async function loadTodaySnapshotForHome() {
   const { data, error } = await supabase.rpc('admin_today_operations');
   if (error) throw error;
   return data;
 }
 async function loadOperationsSummaryForHome() {
-  // Use this request's own result, never a default or a summary left by an older request.
-  return loadOperationsSummary();
+  // Use this request's own result, never a default or a summary left by an older request. Rows that
+  // cannot prove their contract or population are 확인 불가 (null), never zero.
+  try {
+    return await loadOperationsSummary();
+  } catch (error) {
+    if (error instanceof AdminPopulationError) return null;
+    throw error;
+  }
 }
 const readRegistrySnapshot = () => ({ mode: studentRegistry.state.mode, students: studentRegistry.state.students });
 // The canonical registry is reloaded before the home computes 재원생 and 학생 현황. A load failure
@@ -168,23 +187,28 @@ function refreshAdminHome(navigation) {
   adminHomeNavigation = navigation;
   if (!adminHome) {
     adminHome = bindAdminHome(document, {
-      loaders: { snapshot: loadTodaySnapshotForHome, summary: loadOperationsSummaryForHome, questions: fetchOpenQuestionCount, registry: loadRegistryForHome },
+      loaders: {
+        canonical: () => adminHomeSnapshot.load(),
+        snapshot: loadTodaySnapshotForHome, summary: loadOperationsSummaryForHome, questions: loadHomeOpenQuestionCount, registry: loadRegistryForHome,
+      },
       readRegistry: readRegistrySnapshot,
       isCurrent: () => isCurrentAdminNavigation(adminHomeNavigation),
+      onCanonicalReferenceTime: (value) => { adminHomeAsOf = value; },
       onNavigate: (view, target, { filter = '', launcher = null } = {}) => {
         rememberAdminLauncher(document, launcher);
-        navigateTo(view, target, { filter });
+        navigateTo(view, target, { filter, asOf: adminHomeAsOf });
       },
     });
   }
   return adminHome.refresh();
 }
-async function switchTab(tab, target = '') {
+async function switchTab(tab, target = '', { bucket = '', asOf = null } = {}) {
   studentRegistry.clearSecret();
   todayOperations?.leaveTask();
   sessionPilotAdmin?.invalidate();
   const navigation = adminNavigationGate.begin();
   resetReviewWorkspace();
+  leaveQuestionInbox();
   sessionPilotGeneration += 1;
   const dashboard = tab === 'dashboard';
   const todayAttendance = tab === 'today-attendance';
@@ -200,15 +224,15 @@ async function switchTab(tab, target = '') {
   byId('noSelection').hidden = !review || Boolean(current);
   try {
     if (dashboard) await refreshAdminHome(navigation);
-    if (todayAttendance) await refreshTodayOperations(navigation);
+    if (todayAttendance) await refreshTodayOperations(navigation, bucket, asOf);
     if (todayClass) await refreshSessionPilot(navigation);
     if (attendance) await loadAttendanceOperations(navigation);
     if (admissions) await refreshAdmissions(navigation);
     if (consultationSchedule) await refreshConsultationSchedule(navigation);
     if (students) await studentRegistry.loadRemote();
     if (review) await loadQueue(navigation);
-    if (manage) await Promise.all([loadUsers(), loadWorkflows(), loadOperationsSummary()]);
-    if (questions) await loadQuestionInbox();
+    if (manage) await Promise.all([loadUsers(), loadWorkflows(), loadOperationsSummary(asOf === null ? new Date() : new Date(asOf))]);
+    if (questions) await loadQuestionInbox(navigation);
   } catch (error) {
     if (adminNavigationGate.isLatest(navigation)) throw error;
   }
@@ -217,12 +241,13 @@ async function switchTab(tab, target = '') {
 // Every navigation (sidebar, home action card, back-to-home) goes through switchTab, which clears
 // attendance secrets, retires today-task intent and starts a new navigation generation before the
 // single visible panel is swapped.
-function navigateTo(view, target = '', { filter = '' } = {}) {
+function navigateTo(view, target = '', { filter = '', asOf = null } = {}) {
   const followUps = view === 'manage' && (target || 'action') === 'action';
   if (followUps) actionFilter = filter || 'all';
   window.scrollTo({ top: 0, behavior: 'auto' });
   // Resolves true once the destination finished loading and is still the latest navigation.
-  return switchTab(view, target).then((navigation) => {
+  const bucket = view === 'today-attendance' ? filter : '';
+  return switchTab(view, target, { bucket, asOf }).then((navigation) => {
     if (!adminNavigationGate.isLatest(navigation)) return false;
     if (followUps) {
       renderActionItems();
@@ -283,7 +308,32 @@ function releaseReviewControls() {
 }
 const REMOTE_PAGE_SIZE = 1000;
 const queueRequestGate = createLatestRequestGate();
-const QUEUE_SELECT = 'id,title,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at)';
+// student_id (the profile UUID) and the declared registry bridge decide the Home population; see
+// admin-population.js. The same applies to every Home destination below.
+const QUEUE_SELECT = `id,student_id,title,due_at,profiles!assignments_student_id_fkey(name,suspended_at,${ACCOUNT_LINK_EMBED}),submissions(id,attempt_no,status,body,file_paths,submitted_at)`;
+const TEST_POPULATION_TAG = '가상 테스트 · 홈 집계 제외';
+// Rows linked to 가상 테스트 students stay usable, but after (and apart from) the Home population.
+// Either { eligible, test } or { error } when the batch cannot prove its population.
+function partitionOrError(rows) {
+  try {
+    return partitionAccountRows(rows);
+  } catch (error) {
+    if (error instanceof AdminPopulationError) return { error };
+    throw error;
+  }
+}
+// Assignment batches are checked whole against the row contract (admin-learning-rows.js) before
+// the active-account filter, the population split or any classification reads them.
+function learningPopulation(rows, kind) {
+  try {
+    assertLearningAssignments(rows, kind);
+  } catch (error) {
+    if (error instanceof AdminPopulationError) return { error };
+    throw error;
+  }
+  return partitionOrError(rows.filter(isActiveStudentAssignment));
+}
+const populationRows = (entries) => entries.map((entry) => entry.row);
 
 async function fetchQueuePage(cursor, pageSize) {
   let query = supabase.from('assignments').select(QUEUE_SELECT)
@@ -326,16 +376,42 @@ function resetReviewWorkspace() {
 
 async function loadQueue(navigation = null) {
   const request = queueRequestGate.begin();
-  let assignments;
+  let population;
   try {
-    assignments = await collectKeysetPages(fetchQueuePage, REMOTE_PAGE_SIZE);
+    population = learningPopulation(await collectIdKeyset(fetchQueuePage, REMOTE_PAGE_SIZE), 'review');
   } catch (error) {
-    if (queueRequestGate.isLatest(request) && isCurrentAdminNavigation(navigation)) throw error;
-    return;
+    if (!(error instanceof AdminPopulationError)) {
+      if (queueRequestGate.isLatest(request) && isCurrentAdminNavigation(navigation)) {
+        resetReviewWorkspace();
+        queue = [];
+        byId('queue').replaceChildren();
+        byId('queueEmpty').hidden = true;
+        byId('noSelection').hidden = true;
+        byId('queuePopulation').textContent = '';
+        throw error;
+      }
+      return;
+    }
+    population = { error };
   }
   if (!queueRequestGate.isLatest(request) || !isCurrentAdminNavigation(navigation)) return;
-  const activeAssignments = assignments.filter(isActiveStudentAssignment);
-  const nextQueue = reviewQueue(activeAssignments);
+  if (population.error) {
+    // The rows or their population cannot be proven: no queue at all (and no submission left open
+    // from an earlier load), never one that may include, drop or misfile rows.
+    resetReviewWorkspace();
+    queue = [];
+    byId('queue').replaceChildren();
+    byId('queueEmpty').hidden = true;
+    byId('noSelection').hidden = true;
+    byId('queuePopulation').textContent = population.error.message;
+    return;
+  }
+  const homeQueue = reviewQueue(populationRows(population.eligible));
+  const testQueue = reviewQueue(populationRows(population.test)).map((entry) => ({ ...entry, test: true }));
+  const nextQueue = [...homeQueue, ...testQueue];
+  byId('queuePopulation').textContent = testQueue.length
+    ? `가상 테스트 제출 ${testQueue.length}건은 홈 집계에서 제외되어 목록 아래에 따로 표시합니다.`
+    : '';
   const selected = reconcileQueueSelection(current, nextQueue);
   if (current && !selected) {
     reviewIntent = null;
@@ -353,14 +429,14 @@ async function loadQueue(navigation = null) {
   }
   queue = nextQueue;
   byId('noSelection').hidden = byId('reviewSection').hidden || Boolean(current);
-  byId('queueEmpty').hidden = Boolean(queue.length);
+  byId('queueEmpty').hidden = Boolean(homeQueue.length);
   byId('queue').replaceChildren(...queue.map((entry, index) => queueRow(entry, index)));
 }
 
 function queueRow(entry, index) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'queue-row' + (current && current.attempt.id === entry.attempt.id ? ' active' : '');
+  button.className = 'queue-row' + (entry.test ? ' queue-row-test' : '') + (current && current.attempt.id === entry.attempt.id ? ' active' : '');
   const student = normalizeRelation(entry.assignment.profiles)[0]?.name || '학생';
   button.replaceChildren();
   const name = document.createElement('strong'); name.textContent = student;
@@ -368,6 +444,10 @@ function queueRow(entry, index) {
   const meta = document.createElement('span'); meta.className = 'meta';
   meta.textContent = entry.attempt.attempt_no + '차 제출 · ' + waitingLabel(entry.attempt.submitted_at);
   button.append(name, title, meta);
+  if (entry.test) {
+    const tag = document.createElement('span'); tag.className = 'population-tag'; tag.textContent = TEST_POPULATION_TAG;
+    button.append(tag);
+  }
   button.addEventListener('click', () => openReview(index));
   return button;
 }
@@ -621,13 +701,24 @@ byId('decideComplete').addEventListener('click', () => decide('completed'));
 // questions 에 update 권한 자체가 없어 서버가 거부한다(문서 22/23).
 // student_id 로 profiles 를 두 번 참조하는 FK(student_id, answered_by)가 있어
 // 어느 쪽인지 명시해야 한다. assignment_id 는 questions 에서 하나뿐이라 그대로 둔다.
-const QUESTIONS_SELECT = 'id,category,body,created_at,answer_body,answered_at,answer_file_paths,profiles!questions_student_id_fkey(name),assignments(title)';
-// 오래된 질문부터 보이게 하고(review queue 와 같은 방향), 목록이 한없이 길어지지
-// 않도록 개수를 제한한다. 100건을 넘게 밀리는 상황이면 운영상 이미 다른 조치가 필요하다.
-const QUESTIONS_LIMIT = 100;
+const QUESTIONS_SELECT = `id,student_id,category,body,created_at,answer_body,answered_at,answer_file_paths,profiles!questions_student_id_fkey(name,${ACCOUNT_LINK_EMBED}),assignments(title)`;
+// 미답변(open) 목록은 Home 미답변 질문 수와 정확히 같은 모집단 전체다. 고유 id keyset 으로 끝까지
+// 읽고(건수 제한·offset 없음) 오래된 순(created_at, 같은 시각이면 id 순)으로 보여준다.
+// 답변 완료(answered) 목록은 어떤 집계의 목적지도 아닌 최근 이력이라 최근 100건만 보여준다.
+const ANSWERED_HISTORY_LIMIT = 100;
 const questionsRequestGate = createLatestRequestGate();
+// Authority of the inbox: the admin navigation it belongs to, and an epoch that every load start and
+// every exit bumps. A card (and its answer/close controls) acts only within the epoch it was rendered
+// in, while that load is the published one ('ready').
+let questionsNavigation = null;
+let questionInboxEpoch = 0;
+let questionInboxState = 'idle'; // idle | loading | ready | error | invalid
 let questionInbox = [];
+// The student filter: identity is the profile UUID; the name is display copy only.
 let questionStudentFilter = '';
+let questionStudentProfileId = '';
+let questionTestIds = new Set();
+let questionPopulationCopy = '';
 let questionStatusFilter = 'open';
 let questionProcessingId = null;
 const questionErrors = new Map();
@@ -637,6 +728,7 @@ const QUESTION_EMPTY_COPY = {
   open: { title: '답변을 기다리는 질문이 없습니다.', body: '학생이 새 질문을 남기면 여기에 표시됩니다.' },
   answered: { title: '답변 완료된 질문이 없습니다.', body: '답변을 보낸 질문은 여기에 표시됩니다.' },
 };
+const QUESTIONS_LOADING_COPY = '질문 목록을 불러오는 중입니다.';
 
 function clearAnswerAttachments(questionId) {
   const list = questionAnswerFiles.get(questionId) || [];
@@ -650,36 +742,97 @@ function questionStudentName(entry) {
 function questionAssignmentTitle(entry) {
   return normalizeRelation(entry.assignments)[0]?.title || '';
 }
-// Exact open-question count for the home KPI (head request, no rows). Errors propagate so the
-// home card shows a failure instead of a stale or invented number, and a missing count is passed
-// through unchanged so the home shows 확인 불가 rather than a false zero.
-async function fetchOpenQuestionCount() {
-  const { count, error } = await supabase
-    .from('questions')
-    .select('id', { count: 'exact', head: true })
-    .eq('status', 'open');
-  if (error) throw error;
-  return count;
+function fetchOpenQuestionsPage(profileId) {
+  return async (cursor, pageSize) => {
+    let query = supabase.from('questions').select(QUESTIONS_SELECT).eq('status', 'open');
+    if (profileId) query = query.eq('student_id', profileId);
+    query = query.order('id').limit(pageSize);
+    if (cursor !== null) query = query.gt('id', cursor);
+    const { data, error } = await query;
+    if (error) throw error;
+    return data;
+  };
 }
-
-async function loadQuestionInbox() {
-  const request = questionsRequestGate.begin();
-  let query = supabase
-    .from('questions')
-    .select(questionStudentFilter ? QUESTIONS_SELECT.replace('profiles!questions_student_id_fkey(', 'profiles!questions_student_id_fkey!inner(') : QUESTIONS_SELECT)
-    .eq('status', questionStatusFilter)
-    .order('created_at', { ascending: questionStatusFilter === 'open' })
-    .limit(QUESTIONS_LIMIT);
-  if (questionStudentFilter) query = query.eq('profiles.name', questionStudentFilter);
-  const { data, error } = await query;
-  if (!questionsRequestGate.isLatest(request)) return;
-  if (error) { showError(byId('questionsError'), error.message || '질문 목록을 불러오지 못했습니다.'); return; }
+// The open-question population shared by the inbox and the legacy Home count: every open row
+// (complete keyset scan), the row contract, and the declared account bridge split, oldest first.
+// Fetch errors propagate unchanged; unprovable rows throw AdminPopulationError.
+async function loadOpenQuestionPopulation(profileId = '') {
+  const rows = assertQuestionRows(await collectIdKeyset(fetchOpenQuestionsPage(profileId), REMOTE_PAGE_SIZE), 'inbox');
+  const { eligible, test } = partitionAccountRows(orderByCreatedAt(rows, 'asc'));
+  return { eligible: populationRows(eligible), test: populationRows(test) };
+}
+async function loadAnsweredQuestionHistory(profileId) {
+  let query = supabase.from('questions').select(QUESTIONS_SELECT).eq('status', 'answered');
+  if (profileId) query = query.eq('student_id', profileId);
+  const { data, error } = await query
+    .order('created_at', { ascending: false }).order('id', { ascending: false })
+    .limit(ANSWERED_HISTORY_LIMIT);
+  if (error) throw error;
+  if (!Array.isArray(data) || data.length > ANSWERED_HISTORY_LIMIT) throw new AdminRowContractError('answered page');
+  const { eligible, test } = partitionAccountRows(orderByCreatedAt(assertQuestionRows(data, 'inbox'), 'desc'));
+  return { eligible: populationRows(eligible), test: populationRows(test) };
+}
+// Legacy Home 미답변 질문 (only while admin_home_snapshot_v1 is not deployed): exactly the inbox's
+// open population, counted. Rows that cannot prove it are 확인 불가 (null); permission, network and
+// SQL errors propagate and show 불러오지 못했습니다. Never a head count, never zero by default.
+async function loadHomeOpenQuestionCount() {
+  try {
+    return (await loadOpenQuestionPopulation()).eligible.length;
+  } catch (error) {
+    if (error instanceof AdminPopulationError) return null;
+    throw error;
+  }
+}
+const questionCardIsLive = (epoch) => epoch === questionInboxEpoch && questionInboxState === 'ready';
+// Synchronously retire the published cards and their controls (load start, failure, exit).
+function retireQuestionInbox(state, copy = '') {
+  questionInboxEpoch += 1;
+  questionInboxState = state;
+  questionInbox = [];
+  questionTestIds = new Set();
+  questionPopulationCopy = copy;
+}
+// Navigation exit: retire the inbox, its in-flight loads and any in-flight mutation's authority.
+function leaveQuestionInbox() {
+  questionsRequestGate.begin();
+  questionProcessingId = null;
+  retireQuestionInbox('idle');
   showError(byId('questionsError'), '');
-  questionInbox = data || [];
   renderQuestionInbox();
 }
 
-function openQuestionCard(entry) {
+async function loadQuestionInbox(navigation = questionsNavigation) {
+  questionsNavigation = navigation;
+  const request = questionsRequestGate.begin();
+  const owns = () => questionsRequestGate.isLatest(request) && navigation !== null && adminNavigationGate.isLatest(navigation);
+  const status = questionStatusFilter;
+  const profileId = questionStudentProfileId;
+  retireQuestionInbox('loading', QUESTIONS_LOADING_COPY);
+  showError(byId('questionsError'), '');
+  renderQuestionInbox();
+  let result;
+  try {
+    result = status === 'answered' ? await loadAnsweredQuestionHistory(profileId) : await loadOpenQuestionPopulation(profileId);
+  } catch (error) {
+    if (!owns()) return;
+    if (error instanceof AdminPopulationError) {
+      retireQuestionInbox('invalid', error.message);
+    } else {
+      retireQuestionInbox('error');
+      showError(byId('questionsError'), error?.message || '질문 목록을 불러오지 못했습니다.');
+    }
+    renderQuestionInbox();
+    return;
+  }
+  if (!owns()) return;
+  questionInboxState = 'ready';
+  questionInbox = [...result.eligible, ...result.test];
+  questionTestIds = new Set(result.test.map((entry) => entry.id));
+  questionPopulationCopy = result.test.length ? `가상 테스트 질문 ${result.test.length}건은 홈 집계에서 제외되어 목록 아래에 따로 표시합니다.` : '';
+  renderQuestionInbox();
+}
+
+function openQuestionCard(entry, epoch) {
   const card = document.createElement('article');
   card.className = 'card';
 
@@ -816,7 +969,7 @@ function openQuestionCard(entry) {
   const closeButton = document.createElement('button');
   closeButton.type = 'button'; closeButton.className = 'secondary'; closeButton.textContent = '닫기';
   closeButton.disabled = busy;
-  closeButton.addEventListener('click', () => closeQuestionEntry(entry.id));
+  closeButton.addEventListener('click', () => closeQuestionEntry(entry.id, epoch));
   const answerButton = document.createElement('button');
   answerButton.type = 'button'; answerButton.textContent = '답변 보내기';
   // 답변 본문은 항상 필수다(첨부만으로는 답변할 수 없다). 입력할 때마다 다시 본다.
@@ -825,7 +978,7 @@ function openQuestionCard(entry) {
     questionDrafts.set(entry.id, answerInput.value);
     answerButton.disabled = Boolean(questionProcessingId) || !canSubmitAnswer(answerInput.value);
   });
-  answerButton.addEventListener('click', () => answerQuestion(entry.id, answerInput.value, questionAnswerFiles.get(entry.id) || []));
+  answerButton.addEventListener('click', () => answerQuestion(entry.id, answerInput.value, questionAnswerFiles.get(entry.id) || [], epoch));
   actions.append(closeButton, answerButton);
   card.append(actions);
 
@@ -888,12 +1041,26 @@ function renderQuestionInbox() {
   byId('questionShowAnswered').setAttribute('aria-pressed', String(questionStatusFilter === 'answered'));
   byId('questionsEmpty').querySelector('h3').textContent = questionStudentFilter ? copy.emptyTitle : emptyCopy.title;
   byId('questionsEmpty').querySelector('p').textContent = questionStudentFilter ? copy.emptyBody : emptyCopy.body;
-  byId('questionsEmpty').hidden = Boolean(questionInbox.length);
+  // Empty only when the published Home population is provably empty; loading, a failed or an
+  // unprovable load shows its own state, never 'no questions'.
+  byId('questionsEmpty').hidden = questionInboxState !== 'ready' || questionInbox.some((entry) => !questionTestIds.has(entry.id));
+  byId('questionsPopulation').textContent = questionPopulationCopy;
   const cardFactory = questionStatusFilter === 'answered' ? answeredQuestionCard : openQuestionCard;
-  byId('questionsList').replaceChildren(...questionInbox.map(cardFactory));
+  const epoch = questionInboxEpoch;
+  byId('questionsList').replaceChildren(...questionInbox.map((entry) => {
+    const card = cardFactory(entry, epoch);
+    card.dataset.questionId = entry.id;
+    if (questionTestIds.has(entry.id)) {
+      card.classList.add('question-test');
+      const tag = document.createElement('span'); tag.className = 'population-tag'; tag.textContent = TEST_POPULATION_TAG;
+      card.prepend(tag);
+    }
+    return card;
+  }));
 }
-function setQuestionStudentFilter(studentName) {
-  questionStudentFilter = studentName || '';
+function setQuestionStudentFilter(profileId, studentName = '') {
+  questionStudentProfileId = profileId || '';
+  questionStudentFilter = questionStudentProfileId ? (studentName || '학생') : '';
   questionStatusFilter = 'open';
   switchAndScroll('questions', 'questionsList')
     .catch((error) => showError(byId('adminError'), error.message));
@@ -901,13 +1068,17 @@ function setQuestionStudentFilter(studentName) {
 byId('questionFilterClear').addEventListener('click', () => setQuestionStudentFilter(''));
 function setQuestionStatusFilter(status) {
   questionStatusFilter = status === 'answered' ? 'answered' : 'open';
-  loadQuestionInbox().catch((error) => showError(byId('questionsError'), error.message));
+  loadQuestionInbox(questionsNavigation).catch((error) => showError(byId('questionsError'), error.message));
 }
 byId('questionShowOpen').addEventListener('click', () => setQuestionStatusFilter('open'));
 byId('questionShowAnswered').addEventListener('click', () => setQuestionStatusFilter('answered'));
 
-async function answerQuestion(questionId, answerBody, attachments = []) {
-  if (questionProcessingId) return;
+// A question mutation acts only from a live card (its epoch is the published load) and writes
+// state, reloads or renders only while the navigation it started under is still current.
+async function answerQuestion(questionId, answerBody, attachments = [], epoch = questionInboxEpoch) {
+  if (questionProcessingId || !questionCardIsLive(epoch)) return;
+  const navigation = questionsNavigation;
+  const owns = () => navigation !== null && adminNavigationGate.isLatest(navigation);
   const clean = String(answerBody ?? '').trim();
   // 답변 본문은 항상 필수다. 첨부 이미지가 있어도 이 검사를 건너뛰지 않는다
   // (questions_answer_files_answered_check 가 서버에서도 같은 규칙을 강제한다).
@@ -942,8 +1113,9 @@ async function answerQuestion(questionId, answerBody, attachments = []) {
 
     questionDrafts.delete(questionId);
     clearAnswerAttachments(questionId);
+    if (!owns()) return;
     questionProcessingId = null;
-    await loadQuestionInbox(); // status 가 open 이 아니게 되어 목록에서 빠진다
+    await loadQuestionInbox(navigation); // status 가 open 이 아니게 되어 목록에서 빠진다
   } catch (error) {
     console.error(error);
     // DB 호출이 실패했으면 방금 올린 파일만 정리한다. 이전에 이미 답변된 첨부는 건드리지 않는다.
@@ -955,15 +1127,18 @@ async function answerQuestion(questionId, answerBody, attachments = []) {
         message += ' 첨부 이미지 일부가 남아있을 수 있어요. 화면을 새로고침한 뒤 다시 시도해 주세요.';
       }
     }
-    questionProcessingId = null;
     // 답변 본문과 첨부 선택은 지우지 않는다 — 실패해도 다시 입력할 필요가 없게 한다.
     questionErrors.set(questionId, message);
+    if (!owns()) return;
+    questionProcessingId = null;
     renderQuestionInbox();
   }
 }
 
-async function closeQuestionEntry(questionId) {
-  if (questionProcessingId) return;
+async function closeQuestionEntry(questionId, epoch = questionInboxEpoch) {
+  if (questionProcessingId || !questionCardIsLive(epoch)) return;
+  const navigation = questionsNavigation;
+  const owns = () => navigation !== null && adminNavigationGate.isLatest(navigation);
   questionErrors.delete(questionId);
   questionProcessingId = questionId;
   renderQuestionInbox();
@@ -972,11 +1147,13 @@ async function closeQuestionEntry(questionId) {
     if (error) throw error;
     questionDrafts.delete(questionId);
     clearAnswerAttachments(questionId);
+    if (!owns()) return;
     questionProcessingId = null;
-    await loadQuestionInbox();
+    await loadQuestionInbox(navigation);
   } catch (error) {
-    questionProcessingId = null;
     questionErrors.set(questionId, error.message || '질문 닫기에 실패했습니다.');
+    if (!owns()) return;
+    questionProcessingId = null;
     renderQuestionInbox();
   }
 }
@@ -1474,8 +1651,8 @@ function workflowCard(item) {
   return card;
 }
 
-const OPERATIONS_SUMMARY_SELECT = 'id,title,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(attempt_no,status,submitted_at,reviewed_at)';
-const QUESTION_SUMMARY_SELECT = 'id,profiles!questions_student_id_fkey(name,suspended_at)';
+const OPERATIONS_SUMMARY_SELECT = `id,student_id,title,due_at,profiles!assignments_student_id_fkey(name,suspended_at,${ACCOUNT_LINK_EMBED}),submissions(attempt_no,status,submitted_at,reviewed_at)`;
+const QUESTION_SUMMARY_SELECT = `id,student_id,profiles!questions_student_id_fkey(name,suspended_at,${ACCOUNT_LINK_EMBED})`;
 const operationsSummaryRequestGate = createLatestRequestGate();
 async function fetchOperationsSummaryPage(cursor, pageSize) {
   let query = supabase.from('assignments').select(OPERATIONS_SUMMARY_SELECT)
@@ -1496,25 +1673,51 @@ async function fetchQuestionSummaryPage(cursor, pageSize) {
   return data;
 }
 async function fetchQuestionSummary() {
-  const rows = await collectKeysetPages(fetchQuestionSummaryPage, REMOTE_PAGE_SIZE);
+  const rows = assertQuestionRows(await collectIdKeyset(fetchQuestionSummaryPage, REMOTE_PAGE_SIZE), 'summary');
   return rows.filter((question) => isActiveProfile(normalizeRelation(question.profiles)[0]));
 }
-async function loadOperationsSummary() {
+async function loadOperationsSummary(referenceNow = new Date()) {
   const request = operationsSummaryRequestGate.begin();
-  let assignments;
-  let questions;
+  let assignmentPopulation;
+  let questionPopulation;
   try {
-    [assignments, questions] = await Promise.all([
-      collectKeysetPages(fetchOperationsSummaryPage, REMOTE_PAGE_SIZE),
+    const [assignments, questions] = await Promise.all([
+      collectIdKeyset(fetchOperationsSummaryPage, REMOTE_PAGE_SIZE),
       fetchQuestionSummary(),
     ]);
+    // The Home population: active accounts not linked to a 가상 테스트 student, by profile UUID,
+    // from rows that satisfy the row contract.
+    assignmentPopulation = learningPopulation(assignments, 'summary');
+    questionPopulation = partitionOrError(questions);
   } catch (error) {
-    if (operationsSummaryRequestGate.isLatest(request)) throw error;
-    return;
+    if (!(error instanceof AdminPopulationError)) {
+      if (operationsSummaryRequestGate.isLatest(request)) {
+        operationsSummary = { counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0 }, actionItems: [], studentItems: [], unavailable: error?.message || '운영 현황을 확인할 수 없습니다.' };
+        renderActionItems();
+        renderStudentStatusItems();
+        throw error;
+      }
+      return;
+    }
+    assignmentPopulation = { error };
   }
-  const activeAssignments = assignments.filter(isActiveStudentAssignment);
-  const nextSummary = summarizeAdminWorkflows(activeAssignments);
-  nextSummary.studentItems = summarizeStudentOperations(activeAssignments, new Date(), questions);
+  const error = assignmentPopulation.error || questionPopulation?.error;
+  if (error) {
+    if (!operationsSummaryRequestGate.isLatest(request)) throw error;
+    // Never leave an older list (or an empty "nothing to do") standing for unprovable rows.
+    operationsSummary = { counts: { principal_check: 0, submitted: 0, needs_revision: 0, overdue: 0 }, actionItems: [], studentItems: [], unavailable: error.message };
+    renderActionItems();
+    renderStudentStatusItems();
+    throw error;
+  }
+  const activeAssignments = populationRows(assignmentPopulation.eligible);
+  const nextSummary = summarizeAdminWorkflows(activeAssignments, referenceNow);
+  nextSummary.studentItems = summarizeStudentOperations(activeAssignments, referenceNow, populationRows(questionPopulation.eligible));
+  const testActions = summarizeAdminWorkflows(populationRows(assignmentPopulation.test), referenceNow).actionItems.length;
+  const testQuestions = questionPopulation.test.length;
+  nextSummary.populationNote = testActions || testQuestions
+    ? `가상 테스트 계정의 후속 확인 ${testActions}건·질문 ${testQuestions}건은 홈 집계와 같이 제외했습니다.`
+    : '';
   // The caller always gets this request's own summary; only the latest one is published.
   if (!operationsSummaryRequestGate.isLatest(request)) return nextSummary;
   operationsSummary = nextSummary;
@@ -1550,7 +1753,7 @@ function actionCard(entry) {
   showHistory.className = 'secondary small';
   showHistory.textContent = '이 학생 기록 보기';
   showHistory.setAttribute('aria-label', assignmentStudent(assignment) + ' 학생 ' + assignment.title + ' 기록 보기');
-  showHistory.addEventListener('click', () => setWorkflowStudentFilter(assignmentStudent(assignment)));
+  showHistory.addEventListener('click', () => setWorkflowStudentFilter(assignment.student_id, assignmentStudent(assignment)));
   actions.append(showHistory);
   card.append(actions);
   return card;
@@ -1558,28 +1761,31 @@ function actionCard(entry) {
 function renderActionItems() {
   const rows = operationsSummary.actionItems.filter((entry) => actionFilter === 'all' || entry.status === actionFilter);
   const copy = adminActionFilterCopy(actionFilter);
+  const unavailable = operationsSummary.unavailable || '';
   byId('actionFilterStatus').textContent = copy.status;
   byId('actionSection').classList.toggle('action-section-filtered', actionFilter !== 'all');
   byId('actionShowAll').textContent = copy.resetLabel;
   byId('actionShowAll').setAttribute('aria-label', copy.resetAriaLabel);
   byId('actionShowAll').hidden = copy.clearHidden;
-  byId('actionSummaryCount').textContent = adminSummaryCountCopy('actions', rows);
+  byId('actionSummaryCount').textContent = unavailable ? '확인 불가' : adminSummaryCountCopy('actions', rows);
+  byId('actionPopulation').textContent = unavailable || operationsSummary.populationNote || '';
   byId('actionEmpty').querySelector('h3').textContent = copy.emptyTitle;
   byId('actionEmpty').querySelector('p').textContent = copy.emptyBody;
-  byId('actionEmpty').hidden = Boolean(rows.length);
+  byId('actionEmpty').hidden = Boolean(rows.length) || Boolean(unavailable);
   byId('actionItems').replaceChildren(...rows.map(actionCard));
 }
-async function openStudentReview(studentName) {
+// Student actions identify the student by profile UUID; two students may share a display name.
+async function openStudentReview(profileId) {
   // Entering review already reloads the queue under this navigation.
   const navigation = await switchTab('review');
   if (!adminNavigationGate.isLatest(navigation)) return;
-  const index = queue.findIndex((entry) => assignmentStudent(entry.assignment) === studentName);
+  const index = queue.findIndex((entry) => !entry.test && entry.assignment.student_id === profileId);
   if (index >= 0) await openReview(index, navigation);
   if (!adminNavigationGate.isLatest(navigation)) return;
   byId('queue').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function openStudentQuestions(studentName) {
-  setQuestionStudentFilter(studentName);
+function openStudentQuestions(profileId, studentName) {
+  setQuestionStudentFilter(profileId, studentName);
 }
 function studentStatusCard(entry) {
   const copy = studentOperationStatusCopy(entry);
@@ -1618,34 +1824,38 @@ function studentStatusCard(entry) {
   showHistory.className = 'secondary small';
   showHistory.textContent = safeCopyString(copy.historyLabel, '과제 이력 보기');
   showHistory.setAttribute('aria-label', safeStudentName + ' 학생 과제 이력 보기');
-  showHistory.addEventListener('click', () => setWorkflowStudentFilter(safeStudentName));
+  showHistory.addEventListener('click', () => setWorkflowStudentFilter(entry.profileId, safeStudentName));
   const showReview = document.createElement('button');
   showReview.type = 'button';
   showReview.className = 'secondary small';
   showReview.textContent = safeCopyString(copy.reviewLabel, '검토 대기 열기');
   showReview.setAttribute('aria-label', safeStudentName + ' 학생 검토 대기 ' + actionCounts.submitted + '건 열기');
   showReview.hidden = !actionCounts.submitted;
-  showReview.addEventListener('click', () => openStudentReview(safeStudentName).catch((error) => showError(byId('adminError'), error.message)));
+  showReview.addEventListener('click', () => openStudentReview(entry.profileId).catch((error) => showError(byId('adminError'), error.message)));
   const showQuestions = document.createElement('button');
   showQuestions.type = 'button';
   showQuestions.className = 'secondary small';
   showQuestions.textContent = safeCopyString(copy.questionsLabel, '질문 보기');
   showQuestions.setAttribute('aria-label', safeStudentName + ' 학생 질문 ' + actionCounts.questions + '건 보기');
   showQuestions.hidden = !actionCounts.questions;
-  showQuestions.addEventListener('click', () => openStudentQuestions(safeStudentName));
+  showQuestions.addEventListener('click', () => openStudentQuestions(entry.profileId, safeStudentName));
   actions.append(showHistory, showReview, showQuestions);
   card.append(heading, label, counts, itemList, next, actions);
   return card;
 }
 function renderStudentStatusItems() {
   const rows = operationsSummary.studentItems || [];
-  byId('studentStatusSummaryCount').textContent = adminSummaryCountCopy('students', rows);
-  byId('studentStatusEmpty').hidden = Boolean(rows.length);
+  const unavailable = operationsSummary.unavailable || '';
+  byId('studentStatusSummaryCount').textContent = unavailable ? '확인 불가' : adminSummaryCountCopy('students', rows);
+  byId('studentStatusPopulation').textContent = unavailable || operationsSummary.populationNote || '';
+  byId('studentStatusEmpty').hidden = Boolean(rows.length) || Boolean(unavailable);
   byId('studentStatusItems').replaceChildren(...rows.map(studentStatusCard));
 }
-function setWorkflowStudentFilter(studentName) {
+// History filter: identity is the profile UUID; the name is display copy only.
+function setWorkflowStudentFilter(profileId, studentName = '') {
   const navigation = adminNavigationGate.begin();
-  workflowStudentFilter = studentName || '';
+  workflowStudentProfileId = profileId || '';
+  workflowStudentFilter = workflowStudentProfileId ? (studentName || '학생') : '';
   workflowPage = 0;
   const copy = filteredAdminListCopy('workflows', workflowStudentFilter);
   byId('workflowFilterStatus').textContent = copy.status;
@@ -1664,21 +1874,20 @@ function setWorkflowStudentFilter(studentName) {
 byId('workflowFilterClear').addEventListener('click', () => setWorkflowStudentFilter(''));
 
 const WORKFLOW_PAGE_SIZE = 50;
-const WORKFLOW_SELECT = 'id,title,description,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,review_internal_notes(note,updated_at),feedback(body,auto_composed,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
-const LEGACY_FEEDBACK_SELECT = 'id,title,description,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,feedback(body,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
+const WORKFLOW_SELECT = 'id,student_id,title,description,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,review_internal_notes(note,updated_at),feedback(body,auto_composed,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
+const LEGACY_FEEDBACK_SELECT = 'id,student_id,title,description,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,feedback(body,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
 let workflowPage = 0;
 let workflowStudentFilter = '';
+let workflowStudentProfileId = '';
 const workflowsRequestGate = createLatestRequestGate();
 
 function workflowQuery(select, from, to) {
-  const effectiveSelect = workflowStudentFilter ? select.replace('profiles!assignments_student_id_fkey(', 'profiles!assignments_student_id_fkey!inner(') : select;
-  let query = supabase.from('assignments').select(effectiveSelect, { count: 'exact' })
-    .order('created_at', { ascending: false }).range(from, to);
-  if (workflowStudentFilter) query = filterWorkflowsByStudent(query, workflowStudentFilter);
-  return query;
+  let query = supabase.from('assignments').select(select, { count: 'exact' });
+  if (workflowStudentProfileId) query = filterWorkflowsByStudent(query, workflowStudentProfileId);
+  return query.order('created_at', { ascending: false }).range(from, to);
 }
-function filterWorkflowsByStudent(query, studentName) {
-  return query.eq('profiles.name', studentName);
+function filterWorkflowsByStudent(query, profileId) {
+  return query.eq('student_id', profileId);
 }
 async function loadWorkflows() {
   const request = workflowsRequestGate.begin();
@@ -1701,7 +1910,7 @@ async function loadWorkflows() {
   if (!workflowsRequestGate.isLatest(request) || page !== workflowPage) return;
   if (result.error) throw result.error;
   const { data, count } = result;
-  const rows = normalizeRelation(data).filter((row) => !workflowStudentFilter || assignmentStudent(row) === workflowStudentFilter);
+  const rows = normalizeRelation(data).filter((row) => !workflowStudentProfileId || row.student_id === workflowStudentProfileId);
   const copy = filteredAdminListCopy('workflows', workflowStudentFilter);
   byId('workflows').replaceChildren(...rows.map(workflowCard));
   byId('workflowFilterStatus').textContent = copy.status;

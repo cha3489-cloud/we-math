@@ -21,13 +21,17 @@ const BUCKET_COPY = {
   late: '지각',
   absent: '결석',
   planned_exceptions: '사전 지각·결석',
+  // is_test_data students: never in an operational bucket (the Home counts exclude them too), but
+  // still listed here with the usual actions.
+  test_data: '가상 테스트 (집계 제외)',
 };
 const BUCKET_ORDER = Object.keys(BUCKET_COPY);
+const POPULATION_INVALID_COPY = '가상 테스트 구분 정보를 확인할 수 없어 출결 집계와 목록을 표시하지 않았습니다. 새로고침해 주세요.';
 const STATUS_COPY = { scheduled: '예정', present: '출석', late: '지각', absent: '결석', excused: '사유 결석' };
 const MESSAGE_COPY = { present: '출석', late: '지각', missing: '출석 미확인', absent: '결석', checkout: '하원', makeup_offer: '보강 안내', daily_report: '데일리 리포트' };
 const MESSAGE_STATUS_COPY = { draft: '승인 대기', approved: '승인됨', queued: '발송 대기', sent: '발송', delivered: '전달 완료', failed: '실패', cancelled: '취소' };
 const EXCEPTION_COPY = { expected_late: '사전 지각', planned_absence: '사전 결석' };
-const OPS_FUNCTIONS = ['admin_run_attendance_followups', 'admin_today_operations'];
+const OPS_FUNCTIONS = ['admin_run_attendance_followups', 'admin_today_operations', 'admin_today_operations_v1'];
 const WEEKDAY_COPY = { 1: '월', 2: '화', 3: '수', 4: '목', 5: '금', 6: '토', 7: '일' };
 const SCHEDULE_INVALID_COPY = '요일·시작 시각·수업 시간·적용 시작일을 확인해 주세요.';
 // The only item types admin_save_learning_plan_draft accepts, in the manual builder's order.
@@ -77,7 +81,14 @@ export function bindTodayOperations(document, {
   // request-id idempotency (a lost response could otherwise hide a still-running issuance).
   readAttendanceCode = null,
   isCurrent = () => true,
+  // The bucket a caller (a Home action) opens this view on; '' keeps the automatic choice.
+  initialBucket = '',
   now = () => new Date(),
+  // Home count/list agreement may pin classification to the canonical RPC's generated_at. Keep
+  // this separate from `now`, which supplies real operator timestamps and the current plan day.
+  classificationNow = now,
+  // When opened from a canonical Home action, pin the DB population to that snapshot instant too.
+  snapshotAsOf = () => null,
   encodeQr = (value) => QRCode.toDataURL(value, { errorCorrectionLevel: 'M', margin: 2, width: 320 }),
   copyText = (value) => {
     const writeText = document.defaultView.navigator.clipboard?.writeText;
@@ -126,16 +137,20 @@ export function bindTodayOperations(document, {
   }
 
   async function load() {
-    for (const fn of OPS_FUNCTIONS) {
-      const { data, error } = await client.rpc(fn);
-      if (error) throw error;
-      if (fn === 'admin_today_operations') return data;
-    }
-    return null;
+    const asOf = snapshotAsOf();
+    if (typeof asOf === 'string' && Number.isFinite(Date.parse(asOf))) return loadSnapshot();
+    const { error } = await client.rpc('admin_run_attendance_followups');
+    if (error) throw error;
+    return loadSnapshot();
   }
-  // Background (realtime/poll) refreshes read the snapshot only; the server tick runs follow-ups.
+  // Background (realtime/poll) refreshes read the same pinned snapshot population; the server tick
+  // runs follow-ups. A direct/sidebar visit has no pin and keeps the legacy current-day RPC.
   async function loadSnapshot() {
-    const { data, error } = await client.rpc('admin_today_operations');
+    const asOf = snapshotAsOf();
+    const pinned = typeof asOf === 'string' && Number.isFinite(Date.parse(asOf));
+    const { data, error } = pinned
+      ? await client.rpc('admin_today_operations_v1', { p_as_of: asOf })
+      : await client.rpc('admin_today_operations');
     if (error) throw error;
     return data;
   }
@@ -151,18 +166,28 @@ export function bindTodayOperations(document, {
     live.start();
   });
 
+  function retirePublishedSnapshot() {
+    state.snapshot = null;
+    state.model = null;
+    state.filter = null;
+    state.action = null;
+    state.trigger = null;
+    state.taskIntent += 1;
+    byId('todayOpsCounts').replaceChildren();
+    byId('todayOpsList').replaceChildren();
+    byId('todayOpsMore').hidden = true;
+  }
+
   // Resolves true only when a fresh snapshot was applied.
   async function reload(loader = load) {
     try {
       return await coordinator.refresh(loader);
     } catch (error) {
       if (!active()) return false;
+      retirePublishedSnapshot();
       if (isOpsBackendMissing(error)) {
         byId('todayOpsNotice').hidden = false;
         byId('todayOpsError').textContent = '';
-        byId('todayOpsCounts').replaceChildren();
-        byId('todayOpsList').replaceChildren();
-        byId('todayOpsMore').hidden = true;
         return false;
       }
       byId('todayOpsNotice').hidden = true;
@@ -174,6 +199,9 @@ export function bindTodayOperations(document, {
   // Explicit refresh (button, return to this view): synchronously retire every pending number read
   // and plan-panel result, clear the secret and its status, and reset the manual plan builder.
   function refresh() {
+    const selectedBucket = state.filter;
+    retirePublishedSnapshot();
+    state.filter = selectedBucket;
     clearSecret();
     byId('todayOpsResult').textContent = '';
     restartPlanPanel();
@@ -215,13 +243,18 @@ export function bindTodayOperations(document, {
 
   function button(label, handler, className = 'secondary small') {
     const node = el('button', className, label);
+    const taskIntent = state.taskIntent;
     node.type = 'button';
-    node.addEventListener('click', () => handler(node));
+    node.addEventListener('click', () => {
+      if (!active() || !node.isConnected || state.taskIntent !== taskIntent) return;
+      handler(node);
+    });
     return node;
   }
 
   function sessionCard(row) {
     const card = el('article', 'card attendance-card attendance-' + row.status);
+    if (typeof row.attendance_id === 'string') card.dataset.attendanceId = row.attendance_id;
     card.append(el('h4', '', row.student_name || '학생'));
     card.append(el('p', 'meta', [row.grade, row.class_name, kstTimeText(row.starts_at) + ' 수업'].filter(Boolean).join(' · ')));
     const statusParts = [STATUS_COPY[row.status] || row.status];
@@ -382,17 +415,22 @@ export function bindTodayOperations(document, {
   }
 
   function render() {
-    const model = buildOperationsBuckets(state.snapshot, now());
+    const model = buildOperationsBuckets(state.snapshot, classificationNow());
     state.model = model;
-    if (!state.filter || !BUCKET_ORDER.includes(state.filter)) {
-      state.filter = BUCKET_ORDER.find((key) => model.counts[key] > 0) || 'scheduled';
+    // The 가상 테스트 bucket exists only when the backend splits the population; a partial or
+    // malformed split shows no attendance number at all (never one that may include test rows).
+    const buckets = BUCKET_ORDER.filter((key) => key !== 'test_data' || model.population === 'partitioned');
+    if (!state.filter || !buckets.includes(state.filter)) {
+      state.filter = buckets.find((key) => model.counts[key] > 0) || 'scheduled';
     }
-    byId('todayOpsCounts').replaceChildren(...BUCKET_ORDER.map((key) => {
+    if (model.population === 'invalid') byId('todayOpsError').textContent = POPULATION_INVALID_COPY;
+    byId('todayOpsCounts').replaceChildren(...buckets.map((key) => {
       const node = el('button', 'admin-stat today-ops-stat');
       node.type = 'button';
       node.dataset.bucket = key;
       node.setAttribute('aria-pressed', String(state.filter === key));
-      node.append(el('span', 'today-ops-count', String(model.counts[key])), el('small', '', BUCKET_COPY[key]));
+      const count = model.counts[key];
+      node.append(el('span', 'today-ops-count', Number.isInteger(count) ? String(count) : '—'), el('small', '', BUCKET_COPY[key]));
       node.addEventListener('click', () => { state.filter = key; render(); });
       return node;
     }));
@@ -419,7 +457,11 @@ export function bindTodayOperations(document, {
     state.busy = true;
     byId('todayOpsMore').disabled = true;
     try {
-      const { data, error } = await client.rpc('admin_operations_queue_page', { p_queue: queue, p_cursor: cursor });
+      const asOf = snapshotAsOf();
+      const pinned = typeof asOf === 'string' && Number.isFinite(Date.parse(asOf));
+      const { data, error } = pinned
+        ? await client.rpc('admin_operations_queue_page_v1', { p_queue: queue, p_cursor: cursor, p_as_of: asOf })
+        : await client.rpc('admin_operations_queue_page', { p_queue: queue, p_cursor: cursor });
       if (error) throw error;
       // A full refresh that landed meanwhile already reset the pages; drop this stale page.
       if (active() && state.snapshot === base) {
@@ -1030,6 +1072,14 @@ export function bindTodayOperations(document, {
   }));
 
   byId('todayOpsRefresh').addEventListener('click', () => refresh());
+  // An explicit target bucket (e.g. Home 출석 미확인 → missing) replaces the automatic or previous
+  // choice before the snapshot is applied, so the first render already shows exactly its rows.
+  function selectBucket(bucket) {
+    if (!BUCKET_ORDER.includes(bucket)) return;
+    state.filter = bucket;
+    if (state.snapshot !== null) render();
+  }
+  selectBucket(initialBucket);
   const ready = refresh();
   function leaveTask() {
     state.taskIntent += 1;
@@ -1054,5 +1104,8 @@ export function bindTodayOperations(document, {
     leaveTask();
     live.stop();
   }
-  return { refresh: () => refresh(), ready, destroy, clearSecret, leaveTask };
+  return {
+    refresh: ({ bucket = '' } = {}) => { selectBucket(bucket); return refresh(); },
+    ready, destroy, clearSecret, leaveTask,
+  };
 }

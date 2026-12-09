@@ -65,6 +65,6 @@ describe('public tuition guide accuracy and resilience', () => {
   });
 
   it('does not touch the cached-asset recovery plugin wiring', () => {
-    expect(read('vite.config.js')).toContain('plugins: [homepageAssetResilience()]');
+    expect(read('vite.config.js')).toContain('plugins: [noSessionStorage(), homepageAssetResilience()]');
   });
 });
