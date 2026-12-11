@@ -377,9 +377,21 @@ ul, ol { list-style: none; }
 }
 .hero-trust-sep { width: 1px; height: 32px; background: rgba(255,255,255,0.08); }
 
-/* 오른쪽 — 시퀀스 비주얼 카드 */
+/* 오른쪽 — 홍보영상 본편 */
 .hero-right {
   display: flex; flex-direction: column; gap: 12px;
+  align-items: center;
+}
+.hero-video { margin: 0; width: 100%; max-width: 340px; }
+.hero-video video {
+  display: block; width: 100%; aspect-ratio: 9 / 16; max-height: 78vh;
+  background: #000; border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg); object-fit: contain;
+}
+.hero-video figcaption {
+  margin-top: 12px; text-align: center;
+  font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em;
+  color: var(--ink-500);
 }
 
 .seq-card {
@@ -1499,8 +1511,10 @@ footer {
   .nav-links { display: none; }
   .hamburger { display: flex; }
 
-  .hero-inner { grid-template-columns: 1fr; gap: 48px; }
-  .hero-right { display: none; }
+  .hero-inner { grid-template-columns: 1fr; gap: 40px; }
+  .hero-right { order: -1; }
+  .hero-video { max-width: 230px; }
+  .hero-video video { max-height: none; }
 
   .features-grid { grid-template-columns: 1fr 1fr; }
   .feature-card:nth-child(5) { grid-column: span 2; }
