@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>병점 학교지도</title>
+<meta name="claude:search" content="병점구 중학교와 고등학교의 학사일정을 학부모가 버튼으로 골라 보고, 중학교 성적을 넣어 경기도 고입 내신 200점을 계산해 보는 정보 웹앱입니다. 학교급, 동, 학교, 학년, 일정 종류를 눌러 시험 기간과 행사, 졸업식, 공휴일을 날짜순으로 확인합니다. 진녹색 머리띠와 노란 강조색의 모바일 우선 화면이며, 학교 정보 카드와 출처 표기가 있습니다. 학교 일정표, 학사 달력과 비슷합니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1a16);--ink:light-dark(#14201b,#e9efe9);--mute:light-dark(#5b6b63,#9fb0a7);--line:light-dark(#e3e8e4,#24332c);--card:light-dark(#f4f7f4,#16241e);--band:light-dark(#173c30,#10291f);--band-ink:#f3f6f2;--acc:#f5c842;--exam:light-dark(#c2410c,#fb923c);--exam-bg:light-dark(#fff1e8,#2a1a10);--hol:light-dark(#7a8a82,#7f9188)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip}
+.wrap{max-width:880px;margin:0 auto;padding:0 16px}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--band);color:var(--band-ink);padding:28px 0 22px}
+header h1{font-size:clamp(32px,7vw,44px);line-height:1.05;margin:0 0 8px;font-weight:700;letter-spacing:-.02em}
+header h1 b{color:var(--acc);font-weight:700}
+header p{margin:0;color:#c9d6cf;font-size:16px}
+.next{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:baseline;background:rgba(255,255,255,.07);border-radius:12px;padding:12px 14px}
+.next strong{color:var(--acc);font-size:15px;font-weight:500}
+.next span{font-size:16px}
+</style>
+<header>
+  <div class="wrap">
+    <h1>병점 <b>학교지도</b></h1>
+    <p>병점구 중·고등학교 학사일정과 고입 내신을 버튼만 눌러 확인하세요.</p>
+    <div class="next" id="next"></div>
+  </div>
+</header>
+
+<style>
+.views{background:var(--band);padding:0 0 14px}
+.views .wrap{display:flex;gap:8px}
+.vt{flex:1;min-height:46px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:transparent;color:var(--band-ink);font-size:16px;font-weight:500;cursor:pointer}
+.vt[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#1b2a22}
+</style>
+<div class="views"><div class="wrap"><button type="button" class="vt" data-view="sched" aria-pressed="true">학사일정</button><button type="button" class="vt" data-view="calc" aria-pressed="false">고입 내신 계산기</button></div></div>
+<div id="v-sched">
+
+<style>
+.filters{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 0 6px}
+.row{display:flex;gap:8px;align-items:center;overflow-x:auto;padding-bottom:8px;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+.row>em{flex:none;font-style:normal;font-size:13px;color:var(--mute);width:44px}
+.chip{flex:none;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:15px;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--band);border-color:var(--band);color:var(--band-ink);font-weight:500}
+.chip.exam[aria-pressed=true]{background:var(--exam);border-color:var(--exam);color:#fff}
+@media(min-width:900px){.filters{padding-top:16px}}
+</style>
+<nav class="filters" aria-label="필터">
+  <div class="wrap">
+    <div class="row" id="f-level"><em>학교급</em></div>
+    <div class="row" id="f-dong"><em>동</em></div>
+    <div class="row" id="f-school"><em>학교</em></div>
+    <div class="row" id="f-grade"><em>학년</em></div>
+    <div class="row" id="f-kind"><em>종류</em></div>
+  </div>
+</nav>
+
+<style>
+main{padding:18px 0 40px}
+.sum{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.sum h2{margin:0;font-size:20px;line-height:1.3}
+.sum small{color:var(--mute);font-size:14px}
+.link{background:none;border:0;padding:8px 0;color:var(--mute);text-decoration:underline;cursor:pointer;font-size:14px;min-height:44px}
+.info{border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:18px;display:grid;gap:4px}
+.info h3{margin:0 0 4px;font-size:18px}
+.info p{margin:0;font-size:15px;color:var(--mute)}
+.info a{color:inherit;font-weight:500}
+.month{font-size:15px;font-weight:700;color:var(--mute);margin:22px 0 8px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+.day{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.date{text-align:center;line-height:1.1;padding-top:2px}
+.date b{display:block;font-size:24px}
+.date i{font-style:normal;font-size:13px;color:var(--mute)}
+.date .dd{display:inline-block;margin-top:6px;font-size:12px;font-weight:700;color:var(--ink);background:var(--acc);border-radius:6px;padding:2px 6px;color:#1b2a22}
+.ev{padding:8px 12px;border-radius:10px;background:var(--card);margin-bottom:6px}
+.ev:last-child{margin-bottom:0}
+.ev.exam{background:var(--exam-bg);border-left:4px solid var(--exam)}
+.ev.hol{background:none;padding:4px 0;color:var(--hol);font-size:15px}
+.ev .t{font-weight:500}
+.ev.exam .t{color:var(--exam);font-weight:700}
+.meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:14px;color:var(--mute);margin-top:2px}
+.g{font-size:13px;border:1px solid var(--line);border-radius:6px;padding:0 6px}
+.empty{padding:40px 0;text-align:center;color:var(--mute)}
+</style>
+<main class="wrap">
+  <div class="sum"><h2 id="title"></h2><small id="count"></small></div>
+  <div id="info"></div>
+  <div id="list"></div>
+  <button class="link" id="past" type="button"></button>
+</main>
+</div>
+<style>
+#v-calc{padding:18px 0 40px}
+#v-calc h2{font-size:20px;margin:0 0 6px}
+.lead{color:var(--mute);margin:0 0 16px;font-size:15px}
+.yr{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.box{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.box h3{margin:0 0 4px;font-size:17px}
+.box .hint{margin:0 0 10px;font-size:14px;color:var(--mute)}
+.sem{display:grid;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.sem:first-of-type{border-top:0}
+.sem b{font-size:15px}
+.in{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.in.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.in.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.in label{display:grid;gap:2px;font-size:13px;color:var(--mute);text-align:center}
+.in input{width:100%;min-height:44px;font:16px inherit;text-align:center;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+.sc{font-size:14px;color:var(--mute)}
+.sc strong{color:var(--ink)}
+@media(max-width:520px){.in{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.result{position:sticky;bottom:0;background:var(--band);color:var(--band-ink);border-radius:16px 16px 0 0;padding:14px 16px;margin-top:8px}
+.total{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.total b{font-size:40px;line-height:1;color:var(--acc)}
+.total span{font-size:15px;color:#c9d6cf}
+.bars{display:grid;gap:6px;margin-top:10px}
+.bar{display:grid;grid-template-columns:72px minmax(0,1fr) 72px;gap:8px;align-items:center;font-size:13px}
+.bar i{display:block;height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden}
+.bar i u{display:block;height:100%;background:var(--acc)}
+.bar em{font-style:normal;text-align:right}
+.note{font-size:14px;color:var(--mute);margin:14px 0 0}
+.note li{margin-bottom:4px}
+</style>
+<section id="v-calc" class="wrap" hidden>
+  <h2>고입 내신 계산기</h2>
+  <style>.trust{margin:0 0 16px;padding:12px 14px;border-radius:12px;background:var(--card);border-left:4px solid var(--acc);font-size:15px}</style>
+  <p class="trust">인터넷에 떠도는 출처가 불분명한 합격선(커트라인)은 싣지 않았습니다. 병점 학교지도는 교육청과 학교가 공식 발표한 정보만 싣습니다.</p>
+  <p class="lead">경기도교육청 고등학교 입학 내신성적 반영지침의 산출식으로 200점 만점 내신을 계산합니다. 입력한 성적은 이 화면 안에서만 계산하고 어디에도 저장하거나 보내지 않습니다.</p>
+  <div class="yr" id="yr"></div>
+
+  <div class="box">
+    <h3>일반교과 (120점)</h3>
+    <p class="hint">학기마다 성취도별 과목 수와 원점수 평균을 넣으세요. 아직 치르지 않은 학기는 비워 두면 됩니다.</p>
+    <div id="sems"></div>
+  </div>
+
+  <div class="box">
+    <h3>체육·예술 (30점)</h3>
+    <p class="hint">반영 학기 전체의 체육·음악·미술 성취도 개수를 합쳐서 넣으세요.</p>
+    <div class="in c3">
+      <label>A<input type="number" min="0" inputmode="numeric" id="pa"></label>
+      <label>B<input type="number" min="0" inputmode="numeric" id="pb"></label>
+      <label>C<input type="number" min="0" inputmode="numeric" id="pc"></label>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3 id="att-h">출결 (40점)</h3>
+    <p class="hint">미인정(무단) 결석일수와 미인정 지각·조퇴·결과 횟수만 넣으세요. 질병·출석인정 결석은 빼고, 지각·조퇴·결과 3회는 결석 1일로 셉니다.</p>
+    <div id="att"></div>
+  </div>
+
+  <div class="box" id="vol-box">
+    <h3>봉사활동 (20점)</h3>
+    <p class="hint">1~3학년 누적 봉사 시간. 15시간 이상이면 만점입니다.</p>
+    <div class="in c2"><label>누적 시간<input type="number" min="0" inputmode="numeric" id="vol"></label></div>
+  </div>
+
+  <div class="box">
+    <h3>학교활동 (10점)</h3>
+    <p class="hint">기본 8점에 교내 수상(학기당 1개, 개당 0.5점)과 학생회·학급 임원(월 0.1점)을 더하고, 가점은 최대 2점입니다.</p>
+    <div class="in c2">
+      <label>교내 수상 개수<input type="number" min="0" inputmode="numeric" id="aw"></label>
+      <label>임원 활동 개월<input type="number" min="0" inputmode="numeric" id="mo"></label>
+    </div>
+  </div>
+
+  <div class="result" aria-live="polite">
+    <div class="total"><b id="tot">0</b><span id="tot-s">/ 200점</span></div>
+    <div class="bars" id="bars"></div>
+  </div>
+
+  <ul class="note">
+    <li>2028학년도(현 중2) 기준은 2026년 3월에 공고된 예고(안)이며, 확정 지침이 나오면 바꿔 넣습니다. 봉사활동은 빠지고 출결이 40점이 됩니다.</li>
+    <li>체육·예술 점수는 기본 10점 + 성취도 평균(A 5, B 4, C 3) × 4로 계산한 추정치입니다. 정확한 점수는 경기도 고등학교 입학·전학 포털(SATP)에서 확인하세요.</li>
+    <li>비평준화 지역 고등학교별 합격선은 교육청이 공개하지 않습니다.</li>
+    <li>출처: <a href="https://www.goe.go.kr/resource/goe/na/bbs_2425/2026/03/79d6624f-b19f-4c8b-a2e8-a78345acbd92.pdf">2027학년도 경기도 고등학교 입학 내신성적 반영지침</a>, <a href="https://www.goe.go.kr/resource/goe/na/bbs_2430/2026/03/f636d7c3-ee54-46fe-b2e4-76576d1df2bf.pdf">2028학년도 반영지침 예고(안)</a></li>
+  </ul>
+</section>
+
+<script>
+{
+const R={"2028":{label:"2028학년도 입학 (현 중2·예고안)",att:[13,13,14],vol:false},"2027":{label:"2027학년도 입학 (현 중3)",att:[6,7,7],vol:true}};
+const SEM=[["1학년 2학기",4],["2학년 1학기",8],["2학년 2학기",8],["3학년 1학기",10],["3학년 2학기",10]];
+let yr="2028";
+const $=id=>document.getElementById(id);
+const num=id=>{const v=parseFloat($(id).value);return isNaN(v)||v<0?0:v};
+const f3=x=>(Math.round(x*1000)/1000).toFixed(3).replace(/\.?0+$/,"");
+
+$("sems").innerHTML=SEM.map(([n,b],i)=>`<div class="sem"><b>${n} <span class="sc">(${b*3}점 만점) · <strong id="ss${i}">미입력</strong></span></b><div class="in">${["A","B","C","D","E"].map(g=>`<label>${g}<input type="number" min="0" inputmode="numeric" id="s${i}${g}"></label>`).join("")}<label>원점수 평균<input type="number" min="0" max="100" step="0.1" inputmode="decimal" id="s${i}r"></label></div></div>`).join("");
+$("att").innerHTML=[1,2,3].map(g=>`<div class="sem"><b>${g}학년 <span class="sc" id="am${g}"></span></b><div class="in c2"><label>미인정 결석(일)<input type="number" min="0" inputmode="numeric" id="ab${g}"></label><label>미인정 지각·조퇴·결과(회)<input type="number" min="0" inputmode="numeric" id="lt${g}"></label></div></div>`).join("");
+
+function yrs(){$("yr").innerHTML=Object.entries(R).map(([k,v])=>`<button type="button" class="chip" data-yr="${k}" aria-pressed="${k===yr}">${v.label}</button>`).join("")}
+
+function calc(){
+  const r=R[yr];
+  let gen=0,genMax=0;
+  SEM.forEach(([n,b],i)=>{
+    const c=["A","B","C","D","E"].map(g=>num(`s${i}${g}`)),cnt=c.reduce((a,x)=>a+x,0),raw=$(`s${i}r`).value;
+    if(cnt>0&&raw!==""){const ach=(c[0]*5+c[1]*4+c[2]*3+c[3]*2+c[4])/cnt,rw=Math.min(100,num(`s${i}r`));
+      const sc=Math.round((b+ach*b/5+rw*b/100)*1000)/1000;gen+=sc;genMax+=b*3;$(`ss${i}`).textContent=f3(sc)+"점"}
+    else $(`ss${i}`).textContent="미입력";
+  });
+  const a=num("pa"),b=num("pb"),c=num("pc"),n=a+b+c;
+  const pe=n?10+((5*a+4*b+3*c)/n)*4:null;
+  let att=0;[1,2,3].forEach((g,i)=>{const d=num(`ab${g}`)+Math.floor(num(`lt${g}`)/3),m=r.att[i],s=m*Math.max(.4,1-.1*d);att+=s;$(`am${g}`).textContent=`${f3(s)} / ${m}점`});
+  const h=num("vol"),vol=r.vol?(h>=15?20:h<=7?12:h+5):0;
+  const act=8+Math.min(2,.5*num("aw")+.1*num("mo"));
+  const genEst=genMax?gen/genMax*120:0;
+  const parts=[["일반교과",genMax?genEst:0,120,genMax?(genMax<120?"추정":""):"미입력"],["체육·예술",pe??0,30,pe==null?"미입력":""],["출결",att,r.att.reduce((x,y)=>x+y,0),""],...(r.vol?[["봉사",vol,20,""]]:[]),["학교활동",act,10,""]];
+  const tot=parts.reduce((s,p)=>s+p[1],0);
+  $("tot").textContent=f3(tot);
+  $("tot-s").textContent=genMax&&genMax<120?`/ 200점 · 입력한 ${genMax}점분 학기 평균으로 남은 학기를 채운 추정치`:"/ 200점";
+  $("bars").innerHTML=parts.map(([l,v,m,t])=>`<div class="bar"><span>${l}</span><i><u style="width:${Math.min(100,v/m*100)}%"></u></i><em>${t==="미입력"?"미입력":f3(v)+"/"+m}</em></div>`).join("");
+  $("vol-box").hidden=!r.vol;
+  $("att-h").textContent=`출결 (${r.att.reduce((x,y)=>x+y,0)}점)`;
+}
+document.getElementById("v-calc").addEventListener("input",calc);
+document.addEventListener("click",e=>{
+  const y=e.target.closest("[data-yr]");if(y){yr=y.dataset.yr;yrs();calc();return}
+  const v=e.target.closest(".vt");if(v){const c=v.dataset.view==="calc";document.querySelectorAll(".vt").forEach(b=>b.setAttribute("aria-pressed",String(b===v)));$("v-sched").hidden=c;$("v-calc").hidden=!c;window.scrollTo(0,0)}
+});
+yrs();calc();
+}
+</script>
+
+<style>
+footer{background:var(--band);color:#c9d6cf;padding:24px 0 32px;font-size:14px}
+footer p{margin:0 0 6px}
+footer a{color:var(--band-ink)}
+.op{display:flex;align-items:center;gap:10px;margin-top:14px;color:var(--band-ink)}
+.op svg{flex:none}
+</style>
+<footer>
+  <div class="wrap">
+    <p>출처: <a href="https://open.neis.go.kr">NEIS 교육정보 개방 포털</a> 학교기본정보·학사일정 (2026-12-12 기준). 학교 사정에 따라 일정이 바뀔 수 있으니 중요한 날짜는 학교 가정통신문으로 확인하세요.</p>
+    <p>토요휴업일과 방학 기간의 날짜별 휴업일은 표시하지 않습니다.</p>
+    <div class="op">
+      <svg width="30" height="24" viewBox="0 0 30 24" aria-hidden="true"><g fill="#f5c842"><rect x="0" y="18" width="6" height="6"/><rect x="8" y="18" width="6" height="6"/><rect x="8" y="10" width="6" height="6"/><rect x="16" y="18" width="6" height="6"/><rect x="16" y="10" width="6" height="6"/><rect x="16" y="2" width="6" height="6"/><rect x="24" y="18" width="6" height="6" opacity=".55"/><rect x="24" y="10" width="6" height="6" opacity=".55"/><rect x="24" y="2" width="6" height="6" opacity=".55"/></g></svg>
+      <span>운영 · 시퀀스 수학 (A·STACK)</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+{
+const S=[
+ ["7679110","병점중","중","병점","경기도 화성시 병점3로 71","031-224-0417","http://byeongjeom-m.goehs.kr"],
+ ["7679115","안화중","중","병점","경기도 화성시 병점2로 125","031-221-4732","https://anhwa-m.goehs.kr"],
+ ["7679122","진안중","중","진안","경기도 화성시 병점동로 138","031-221-4711","https://jinan-m.goehs.kr"],
+ ["7679100","기산중","중","기산","경기도 화성시 동탄지성로 286","031-898-7921","https://gisan-m.goehs.kr"],
+ ["7679106","동학중","중","반월","경기도 화성시 영통로27번길 60","031-204-6229","https://donghak-m.goehs.kr"],
+ ["7679330","화성반월중","중","반월","경기도 화성시 병점구 효행로 1281-76","031-547-1900","https://hbw-m.goehs.kr/"],
+ ["7679131","안용중","중","","경기도 화성시 병점구 효행로 833","031-237-4473","https://anyong-m.goehs.kr/"],
+ ["7530627","병점고","고","병점","경기도 화성시 병점중앙로 72","031-228-1844","https://byeongjeom-h.goehs.kr"],
+ ["7530821","안화고","고","병점","경기도 화성시 병점3로 132-19","031-220-0300","https://anhwa-h.goehs.kr"],
+ ["7531162","화성반월고","고","반월","경기도 화성시 병점구 효행로 1281-66","031-8019-2520","https://hsbanwol-h.goehs.kr/"]
+].map(([code,name,lv,dong,addr,tel,url])=>({code,name,lv,dong,addr,tel,url}));
+const byCode=Object.fromEntries(S.map(s=>[s.code,s]));
+const ALL=["7530821","7679110","7679122","7679115","7531162","7530627","7679100","7679131","7679330","7679106"];
+const raw=[
+["2026-12-14","7679100","2차 지필평가","110"],["2026-12-14","7679330","2차 정기시험","110"],["2026-12-14","7530821","2차 정기시험(1,2학년)","110"],
+["2026-12-15","7679122","2차 정기시험","110"],["2026-12-15","7679330","2차 정기시험","110"],["2026-12-15","7679100","2차 지필평가","110"],["2026-12-15","7530821","2차 정기시험(1,2학년)","110"],
+["2026-12-16","7679100","2차 지필평가","110"],["2026-12-16","7679122","2차 정기시험","110"],["2026-12-16","7530821","2차 정기시험(1,2학년)","110"],["2026-12-16","7679330","2차 정기시험","110"],
+["2026-12-17","7679131","봉사활동","100"],["2026-12-17","7679330","진로캠프","001"],["2026-12-17","7679131","학년특색","011"],["2026-12-17","7679122","2차 정기시험","110"],
+["2026-12-22","7679110","가정폭력 및 아동학대 예방교육","111"],["2026-12-22","7679110","대토론회","111"],
+["2026-12-24","7530627","축제","111"],["2026-12-24","7531162","반월제","111"],["2026-12-24","7679330","체육행사/한마당축제","001"],["2026-12-24","7679131","성폭력예방교육","111"],["2026-12-24","7679131","학생인권교육","111"],
+...ALL.map(c=>["2026-12-25",c,"성탄절","111","h"]),
+["2026-12-28","7679131","동아리활동","100"],["2026-12-28","7679131","1학년 체육축제","100"],["2026-12-28","7679110","뜨락제","111"],["2026-12-28","7679110","융합프로젝트","111"],["2026-12-28","7679330","학생회장선거","111"],
+["2026-12-29","7679131","2학년 체육축제","010"],
+["2026-12-30","7679131","3학년 체육축제","001"],["2026-12-30","7530821","한솔제","111"],["2026-12-30","7679110","졸업·진급평가회","111"],["2026-12-30","7679131","학년특색","001"],
+["2026-12-31","7531162","졸업식","001"],["2026-12-31","7531162","종업식","110"],["2026-12-31","7679131","학교폭력예방교육","111"],
+...ALL.map(c=>["2027-01-01",c,"신정","111","h"]),
+["2027-01-04","7679106","신입생예비소집","111"],
+["2027-01-05","7530627","종업식","110"],["2027-01-05","7530627","졸업식","001"],
+["2027-01-06","7530821","종업식","110"],["2027-01-06","7679110","종업식","110"],["2027-01-06","7679106","종업식","111"],["2027-01-06","7530821","졸업식","001"],["2027-01-06","7679110","졸업식","001"],["2027-01-06","7679106","졸업식(3학년)","111"],
+["2027-01-07","7679131","졸업식","111"],["2027-01-07","7679131","종업식","111"],["2027-01-07","7679122","종업식","110"],["2027-01-07","7679100","종업식","111"],["2027-01-07","7679122","졸업식","001"],
+["2027-01-08","7679115","종업식","110"],["2027-01-08","7679115","졸업식","001"],
+["2027-01-11","7679330","종업식","110"],["2027-01-11","7679330","졸업식","001"],
+["2027-02-06","7530627","설날","111","h"],["2027-02-06","7679131","설날","111","h"],
+...["7679100","7679115","7530821","7679106","7531162","7679122","7679131","7530627","7679110","7679330"].map(c=>["2027-02-07",c,"설날","111","h"]),
+["2027-02-08","7679131","설날","111","h"],["2027-02-08","7530627","설날","111","h"],["2027-02-08","7679115","설연휴","111","h"],
+...["7530627","7679115","7679131"].map(c=>["2027-02-09",c,"대체공휴일","111","h"])
+];
+const kindOf=(t,h)=>h?"휴일":/시험|고사|지필/.test(t)?"시험":"행사";
+const EV=raw.map(([d,code,t,g,h])=>({d,code,t,g:[...g].map(x=>x==="1"),k:kindOf(t,h)}));
+
+const st={lv:"전체",dong:"전체",school:"전체",grade:0,kind:"전체",past:false};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const now=new Date();const today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+const toDate=s=>{const[y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d)};
+const dday=s=>Math.round((toDate(s)-toDate(today))/864e5);
+const WD="일월화수목금토";
+
+function chips(id,opts,cur,key,cls){
+  const el=$(id),label=el.firstElementChild.outerHTML;
+  el.innerHTML=label+opts.map(([v,l])=>`<button type="button" class="chip ${cls&&v===cls?"exam":""}" data-k="${key}" data-v="${esc(v)}" aria-pressed="${String(v)===String(cur)}">${esc(l)}</button>`).join("");
+}
+function visibleSchools(){return S.filter(s=>(st.lv==="전체"||s.lv===st.lv)&&(st.dong==="전체"||s.dong===st.dong))}
+
+function render(){
+  chips("f-level",[["전체","전체"],["중","중학교"],["고","고등학교"]],st.lv,"lv");
+  const dongs=["병점","진안","반월","기산"].filter(d=>S.some(s=>s.dong===d&&(st.lv==="전체"||s.lv===st.lv)));
+  chips("f-dong",[["전체","전체"],...dongs.map(d=>[d,d+"동"])],st.dong,"dong");
+  const vs=visibleSchools();
+  if(st.school!=="전체"&&!vs.some(s=>s.code===st.school))st.school="전체";
+  chips("f-school",[["전체","전체"],...vs.map(s=>[s.code,s.name])],st.school,"school");
+  const maxG=3;
+  chips("f-grade",[[0,"전체"],...[1,2,3].slice(0,maxG).map(g=>[g,g+"학년"])],st.grade,"grade");
+  chips("f-kind",[["전체","전체"],["시험","시험"],["행사","행사"],["휴일","휴일"]],st.kind,"kind","시험");
+
+  const codes=new Set(st.school==="전체"?vs.map(s=>s.code):[st.school]);
+  let ev=EV.filter(e=>codes.has(e.code)&&(st.grade===0||e.g[st.grade-1])&&(st.kind==="전체"||e.k===st.kind));
+  const past=ev.filter(e=>e.d<today).length;
+  if(!st.past)ev=ev.filter(e=>e.d>=today);
+
+  // 같은 날 같은 일정은 학교를 묶어서 한 줄로
+  const groups=new Map();
+  for(const e of ev){const key=e.d+"|"+e.t+"|"+e.g.join();if(!groups.has(key))groups.set(key,{...e,codes:[]});groups.get(key).codes.push(e.code)}
+  const items=[...groups.values()].sort((a,b)=>a.d.localeCompare(b.d)||(a.k==="시험"?-1:b.k==="시험"?1:0)||(a.k==="휴일")-(b.k==="휴일"));
+
+  const sel=st.school==="전체"?null:byCode[st.school];
+  $("title").textContent=sel?`${sel.name}${sel.lv==="중"?"학교":"등학교"} 학사일정`:`${st.lv==="전체"?"병점구 중·고":st.lv==="중"?"병점구 중학교":"병점구 고등학교"}${st.dong==="전체"?"":" · "+st.dong+"동"} 학사일정`;
+  $("count").textContent=`${codes.size}개 학교 · ${items.length}개 일정`;
+  $("info").innerHTML=sel?`<div class="info"><h3>${esc(sel.name)}${sel.lv==="중"?"학교":"등학교"}</h3><p>${esc(sel.addr)}</p><p>전화 ${esc(sel.tel)} · <a href="${esc(sel.url)}">학교 홈페이지</a></p></div>`:"";
+
+  const byDay=new Map();for(const it of items){if(!byDay.has(it.d))byDay.set(it.d,[]);byDay.get(it.d).push(it)}
+  let html="",lastM="";
+  for(const[d,list]of byDay){
+    const dt=toDate(d),m=`${dt.getFullYear()}년 ${dt.getMonth()+1}월`;
+    if(m!==lastM){html+=`<div class="month">${m}</div>`;lastM=m}
+    const n=dday(d);
+    html+=`<div class="day"><div class="date"><b>${dt.getDate()}</b><i>${WD[dt.getDay()]}요일</i>${n>=0&&n<=14?`<br><span class="dd">${n===0?"오늘":"D-"+n}</span>`:""}</div><div>`+
+      list.map(it=>{
+        const names=it.codes.length===codes.size&&codes.size>1?"전체 학교":it.codes.map(c=>byCode[c].name).join(", ");
+        const gr=it.g.every(Boolean)?"":it.g.map((v,i)=>v?`<span class="g">${i+1}학년</span>`:"").join("");
+        if(it.k==="휴일")return `<div class="ev hol">${esc(it.t)} · ${esc(names)}</div>`;
+        return `<div class="ev ${it.k==="시험"?"exam":""}"><div class="t">${esc(it.t)}</div><div class="meta">${sel?"":`<span>${esc(names)}</span>`}${gr}</div></div>`;
+      }).join("")+`</div></div>`;
+  }
+  $("list").innerHTML=html||`<div class="empty">조건에 맞는 일정이 없어요. 필터를 바꿔 보세요.</div>`;
+  $("past").textContent=st.past?"지난 일정 숨기기":(past?`지난 일정 ${past}건 보기`:"");
+  $("past").hidden=!st.past&&!past;
+
+  const nx=EV.filter(e=>e.k==="시험"&&e.d>=today&&codes.has(e.code)).sort((a,b)=>a.d.localeCompare(b.d))[0];
+  $("next").innerHTML=nx?`<strong>다가오는 시험</strong><span>${esc(byCode[nx.code].name)} ${esc(nx.t)} · ${toDate(nx.d).getMonth()+1}월 ${toDate(nx.d).getDate()}일 (${dday(nx.d)===0?"오늘":"D-"+dday(nx.d)})</span>`:`<strong>다가오는 시험</strong><span>선택한 학교는 60일 안에 예정된 시험이 없어요.</span>`;
+
+  const h=st.school==="전체"?"":"#school-"+st.school;
+  if(location.hash!==h)history.replaceState(null,"",h||location.pathname+location.search);
+}
+
+document.addEventListener("click",e=>{
+  const b=e.target.closest(".chip[data-k]");
+  if(b){const k=b.dataset.k;let v=b.dataset.v;if(k==="grade")v=Number(v);st[k]=v;
+    if(k==="lv"){st.dong="전체";st.school="전체"} if(k==="dong")st.school="전체";
+    render();return}
+  if(e.target.id==="past"){st.past=!st.past;render()}
+});
+function fromHash(){const m=location.hash.match(/^#school-(\d{7})$/);if(m&&byCode[m[1]]){const s=byCode[m[1]];st.lv=s.lv;st.dong="전체";st.school=s.code}}
+window.addEventListener("hashchange",()=>{fromHash();render()});
+fromHash();render();
+}
+</script>
+</body>
+</html>
