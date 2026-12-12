@@ -1,0 +1,105 @@
+name: Prepare SOLAPI owner test configuration
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: "Reviewed full commit SHA on main"
+        required: true
+        type: string
+      confirm:
+        description: "Enter PREPARE. This keeps live sending disabled."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-solapi-owner-test-config
+  cancel-in-progress: false
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      EXPECTED_RELEASE_SHA: ${{ inputs.release_sha }}
+      PREPARE_CONFIRM: ${{ inputs.confirm }}
+      SUPABASE_PROJECT_REF: tcpitbsrfouwmfkkdqhg
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_sha }}
+
+      - name: Verify reviewed main release SHA
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$EXPECTED_RELEASE_SHA" || {
+            echo "Release SHA mismatch; refusing to configure production" >&2
+            exit 1
+          }
+          git fetch --no-tags origin main
+          test "$actual" = "$(git rev-parse origin/main)" || {
+            echo "Requested SHA is not current main; refusing to configure production" >&2
+            exit 1
+          }
+          test "$PREPARE_CONFIRM" = "PREPARE" || {
+            echo "Confirmation mismatch; refusing to configure production" >&2
+            exit 1
+          }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run owner-test configuration regression test
+        run: npx vitest run tests/solapi-owner-test-config-workflow.test.js tests/solapi-docs.test.js
+
+      - name: Configure disabled owner-test gates
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SOLAPI_PF_ID: ${{ secrets.SOLAPI_PF_ID }}
+          SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID: ${{ secrets.SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID }}
+          SOLAPI_SENDER_NUMBER: ${{ secrets.SOLAPI_SENDER_NUMBER }}
+          SOLAPI_RECIPIENT_ALLOWLIST: ${{ secrets.SOLAPI_RECIPIENT_ALLOWLIST }}
+          SOLAPI_WEBHOOK_SECRET: ${{ secrets.SOLAPI_WEBHOOK_SECRET }}
+        run: |
+          set +x
+          set -euo pipefail
+          test -n "${SUPABASE_ACCESS_TOKEN:-}" || { echo 'Missing deployment credential' >&2; exit 1; }
+          [[ "$SOLAPI_PF_ID" =~ ^[A-Za-z0-9_-]{1,100}$ ]] || { echo 'Invalid PF id' >&2; exit 1; }
+          [[ "$SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID" =~ ^[A-Za-z0-9_-]{1,100}$ ]] || { echo 'Invalid template id' >&2; exit 1; }
+          [[ "$SOLAPI_SENDER_NUMBER" =~ ^[0-9]{8,11}$ ]] || { echo 'Invalid sender number' >&2; exit 1; }
+          [[ "$SOLAPI_RECIPIENT_ALLOWLIST" =~ ^[0-9]{10,11}$ ]] || { echo 'Invalid owner-test allowlist' >&2; exit 1; }
+          test "${#SOLAPI_WEBHOOK_SECRET}" -ge 32 || { echo 'Invalid webhook secret' >&2; exit 1; }
+
+          secret_file=""
+          trap 'rm -f "$secret_file"; unset SOLAPI_PF_ID SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID SOLAPI_SENDER_NUMBER SOLAPI_RECIPIENT_ALLOWLIST SOLAPI_WEBHOOK_SECRET' EXIT
+          secret_file="$(mktemp)"
+          chmod 600 "$secret_file"
+          {
+            printf 'PARENT_MESSAGE_PROVIDER=kakao_alimtalk\n'
+            printf 'SOLAPI_LIVE_ENABLED=false\n'
+            printf 'SOLAPI_PF_ID=%s\n' "$SOLAPI_PF_ID"
+            printf 'SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID=%s\n' "$SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID"
+            printf 'SOLAPI_SENDER_NUMBER=%s\n' "$SOLAPI_SENDER_NUMBER"
+            printf 'SOLAPI_RECIPIENT_ALLOWLIST=%s\n' "$SOLAPI_RECIPIENT_ALLOWLIST"
+            printf 'SOLAPI_REPORT_BASE_URL=https://sequencemath.co.kr/report/\n'
+            printf 'SOLAPI_WEBHOOK_SECRET=%s\n' "$SOLAPI_WEBHOOK_SECRET"
+          } > "$secret_file"
+          unset SOLAPI_PF_ID SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID SOLAPI_SENDER_NUMBER SOLAPI_RECIPIENT_ALLOWLIST SOLAPI_WEBHOOK_SECRET
+
+          npx supabase secrets set --project-ref "$SUPABASE_PROJECT_REF" --env-file "$secret_file" >/dev/null 2>&1
+          rm -f "$secret_file"
+
+          names="$(npx supabase secrets list --project-ref "$SUPABASE_PROJECT_REF" -o json | jq -r '.[].name')"
+          for name in PARENT_MESSAGE_PROVIDER SOLAPI_LIVE_ENABLED SOLAPI_API_KEY SOLAPI_API_SECRET SOLAPI_PF_ID SOLAPI_DAILY_REPORT_V1_TEMPLATE_ID SOLAPI_SENDER_NUMBER SOLAPI_RECIPIENT_ALLOWLIST SOLAPI_REPORT_BASE_URL SOLAPI_WEBHOOK_SECRET; do
+            grep -qx "$name" <<<"$names" || { echo "Required secret name missing after configuration" >&2; exit 1; }
+          done
+          echo 'SOLAPI owner-test configuration prepared; live sending remains disabled'
