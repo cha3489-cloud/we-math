@@ -242,7 +242,7 @@ footer a{color:var(--band-ink)}
 </style>
 <footer>
   <div class="wrap">
-    <p>출처: <a href="https://open.neis.go.kr">NEIS 교육정보 개방 포털</a> 학교기본정보·학사일정 (2026-12-12 기준). 학교 사정에 따라 일정이 바뀔 수 있으니 중요한 날짜는 학교 가정통신문으로 확인하세요.</p>
+    <p>출처: <a href="https://open.neis.go.kr">NEIS 교육정보 개방 포털</a> 학교기본정보·학사일정 (<span id="asof">2026-12-12 기준</span>). 학교 사정에 따라 일정이 바뀔 수 있으니 중요한 날짜는 학교 가정통신문으로 확인하세요.</p>
     <p>토요휴업일과 방학 기간의 날짜별 휴업일은 표시하지 않습니다.</p>
     <div class="op">
       <svg width="30" height="24" viewBox="0 0 30 24" aria-hidden="true"><g fill="#f5c842"><rect x="0" y="18" width="6" height="6"/><rect x="8" y="18" width="6" height="6"/><rect x="8" y="10" width="6" height="6"/><rect x="16" y="18" width="6" height="6"/><rect x="16" y="10" width="6" height="6"/><rect x="16" y="2" width="6" height="6"/><rect x="24" y="18" width="6" height="6" opacity=".55"/><rect x="24" y="10" width="6" height="6" opacity=".55"/><rect x="24" y="2" width="6" height="6" opacity=".55"/></g></svg>
@@ -292,7 +292,7 @@ const raw=[
 ...["7530627","7679115","7679131"].map(c=>["2027-02-09",c,"대체공휴일","111","h"])
 ];
 const kindOf=(t,h)=>h?"휴일":/시험|고사|지필/.test(t)?"시험":"행사";
-const EV=raw.map(([d,code,t,g,h])=>({d,code,t,g:[...g].map(x=>x==="1"),k:kindOf(t,h)}));
+let EV=raw.map(([d,code,t,g,h])=>({d,code,t,g:[...g].map(x=>x==="1"),k:kindOf(t,h)}));
 
 const st={lv:"전체",dong:"전체",school:"전체",grade:0,kind:"전체",past:false};
 const $=id=>document.getElementById(id);
@@ -369,6 +369,15 @@ document.addEventListener("click",e=>{
 function fromHash(){const m=location.hash.match(/^#school-(\d{7})$/);if(m&&byCode[m[1]]){const s=byCode[m[1]];st.lv=s.lv;st.dong="전체";st.school=s.code}}
 window.addEventListener("hashchange",()=>{fromHash();render()});
 fromHash();render();
+// 실시간 일정: Supabase 공개 테이블에서 불러오고, 실패하면 위의 기준일 데이터를 그대로 씀
+(async()=>{try{
+  const from=new Date(toDate(today)-60*864e5),f=`${from.getFullYear()}-${String(from.getMonth()+1).padStart(2,"0")}-${String(from.getDate()).padStart(2,"0")}`;
+  const r=await fetch(`https://uprgmcgbhnlpfldxeduq.supabase.co/rest/v1/school_events?select=school_code,event_date,title,g1,g2,g3,kind&event_date=gte.${f}&order=event_date&limit=2000`,{headers:{apikey:"sb_publishable_aY_aV6N67LLEPDnTK6dSVg_n20t_wFW"}});
+  if(!r.ok)return;const rows=await r.json();if(!Array.isArray(rows)||!rows.length)return;
+  EV=rows.filter(x=>byCode[x.school_code]).map(x=>({d:x.event_date,code:x.school_code,t:x.title,g:[!!x.g1,!!x.g2,!!x.g3],k:x.kind||kindOf(x.title,false)}));
+  const el=document.getElementById("asof");if(el)el.textContent="매주 월요일 자동 갱신";
+  render();
+}catch(e){}})();
 }
 </script>
 </body>
