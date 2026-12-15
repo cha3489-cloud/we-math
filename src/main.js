@@ -4,6 +4,7 @@ import { validateLoginInput, authErrorMessage } from './portal/domain.js';
 import { supabase } from './portal/client.js';
 import { initMathLearningCheck } from './math-learning-check.js';
 import { requestIdFor } from './request-id.js';
+import { trackEvent } from './analytics.js';
 
 // ── Nav 스크롤 ─────────────────────────────────
 function initNav() {
@@ -145,6 +146,7 @@ function initForm() {
       if (!data?.ok) throw new Error('consultation intake failed');
       form.reset();
       pending = null;
+      trackEvent('generate_lead', { lead_source: 'consultation_form' });
       showToast('✅ 상담 신청이 접수되었습니다. 확인 후 연락드리겠습니다.');
     } catch (error) {
       const failure = await error?.context?.clone?.().json().catch(() => null);
