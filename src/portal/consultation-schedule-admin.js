@@ -1,4 +1,6 @@
+import { kstDateValue } from './individual-recurring-schedule.js';
 import {
+  STUDENT_PREFIX, studentScheduleMatchesIntent,
   WEEKDAY_LABELS, assignmentMatchesIntent, canonicalPlanner, draftComplete, draftProgress, intervalMinRemaining, isStartAllowed, reconcileDraftForMode,
   scheduleErrorCopy, slotLabel, slotPayload, slotRange, toggleDraftSlot, validSaveEnvelope, weeklyTableModel,
 } from './consultation-schedule.js';
@@ -7,8 +9,9 @@ const STATUS_COUNTED = new Set(['consulting', 'trial', 'confirmed']);
 const MODE_COPY = { basic: '기본 · 평일 3일 × 120분', intensive: '집중 · 평일 2일 × 120분 + 토 180분' };
 const MODE_SHORT = { basic: '기본', intensive: '집중' };
 // Definite server rejections: nothing was written, so the latest server truth is reloaded and shown.
-const DEFINITE_REJECTION = /schedule capacity exceeded|schedule assignment changed/;
+const DEFINITE_REJECTION = /schedule capacity exceeded|schedule assignment changed|individual schedule changed|overlaps existing student session/;
 const NO_STUDENT_COPY = '학생 이름을 먼저 선택하세요.';
+const STUDENT_APPLY_COPY = '재원생은 오늘부터 이 시간표로 바뀝니다. 이전 시간표의 앞으로 예정된 수업은 취소되고 새 시간표로 다시 만들어집니다.';
 const READY_COPY = '시간을 모두 골랐습니다. 저장 전 확인을 마치고 저장하세요.';
 const RESPONSE_COPY = '학습시간 배정 서버 응답 형식이 올바르지 않습니다.';
 const UNKNOWN_SEATS = '확인 불가';
@@ -62,7 +65,16 @@ export function bindConsultationScheduleAdmin(document, {
   const inquiryFor = (id) => inquiries().find((row) => row.id === id) || null;
   const assignmentFor = (id) => state.data?.assignmentFor(id) ?? null;
   const capacity = () => state.data?.capacity ?? 6;
-  const studentName = () => inquiryFor(state.draft?.owner)?.student_name || '';
+  const isStudentKey = (id) => typeof id === 'string' && id.startsWith(STUDENT_PREFIX);
+  const studentRow = (id) => (isStudentKey(id) ? state.data?.studentFor(id) ?? null : null);
+  // The person a draft belongs to: a consultation inquiry or a registered student (key 'student:<uuid>').
+  const personFor = (id) => {
+    const student = studentRow(id);
+    if (student) return { name: student.name, grade: student.grade };
+    const inquiry = inquiryFor(id);
+    return inquiry ? { name: inquiry.student_name, grade: inquiry.grade } : null;
+  };
+  const studentName = () => personFor(state.draft?.owner)?.name || '';
   // The edited student's own canonical slots that the server counts in occupancy (same rule as
   // private.schedule_occupancy_sources: counted status, inquiry not yet converted). Never the draft.
   const ownCountedSlots = () => {
@@ -87,6 +99,10 @@ export function bindConsultationScheduleAdmin(document, {
   }
   function fillConfirmFields(id) {
     const current = assignmentFor(id);
+    const student = isStudentKey(id);
+    for (const node of document.querySelectorAll('[data-inquiry-only]')) node.hidden = student;
+    const note = document.getElementById('scheduleStudentNote');
+    if (note) { note.hidden = !student; note.textContent = student ? STUDENT_APPLY_COPY : ''; }
     byId('scheduleCourse').value = current?.course_title || '';
     byId('scheduleUnit').value = current?.unit_title || '';
     byId('scheduleStatus').value = current?.status || 'consulting';
@@ -95,19 +111,25 @@ export function bindConsultationScheduleAdmin(document, {
   }
 
   function renderChips() {
-    const rows = inquiries();
-    const chips = rows.map((row) => {
+    // A converted inquiry is already a registered student and is listed once, under 재원생.
+    const rows = inquiries().filter((row) => !row.converted_student_id);
+    const students = state.data?.students ?? [];
+    const makeChip = (key, name, meta) => {
       const chip = el('button', undefined, 'schedule-chip');
       chip.type = 'button';
-      chip.dataset.inquiryId = row.id;
+      chip.dataset.inquiryId = key;
       chip.setAttribute('draggable', 'true');
-      chip.append(el('strong', row.student_name || '학생'));
-      const meta = [row.grade, assignmentFor(row.id) ? '배정됨' : ''].filter(Boolean).join(' · ');
-      if (meta) chip.append(el('small', meta));
+      chip.append(el('strong', name || '학생'));
+      const text = meta.filter(Boolean).join(' · ');
+      if (text) chip.append(el('small', text));
       return chip;
-    });
+    };
+    const chips = [
+      ...rows.map((row) => makeChip(row.id, row.student_name, [row.grade, assignmentFor(row.id) ? '배정됨' : ''])),
+      ...students.map((row) => makeChip(`${STUDENT_PREFIX}${row.id}`, row.name, [row.grade, '재원생', row.schedule ? '시간표 있음' : '시간표 없음'])),
+    ];
     byId('scheduleStudentChips').replaceChildren(...chips);
-    byId('scheduleStudentsEmpty').hidden = rows.length > 0;
+    byId('scheduleStudentsEmpty').hidden = chips.length > 0;
   }
   function syncChips() {
     for (const chip of byId('scheduleStudentChips').querySelectorAll('[data-inquiry-id]')) {
@@ -194,8 +216,8 @@ export function bindConsultationScheduleAdmin(document, {
     } else {
       const progress = draftProgress(draft.mode, draft.slots);
       status.textContent = [draft.notice, progress].filter(Boolean).join(' ') || READY_COPY;
-      const inquiry = inquiryFor(draft.owner);
-      byId('scheduleConfirmStudent').textContent = [inquiry?.student_name, inquiry?.grade].filter(Boolean).join(' · ');
+      const person = personFor(draft.owner);
+      byId('scheduleConfirmStudent').textContent = [person?.name, person?.grade, isStudentKey(draft.owner) ? '재원생' : ''].filter(Boolean).join(' · ');
       byId('scheduleConfirmMode').textContent = MODE_COPY[draft.mode];
       byId('scheduleSelectedSummary').replaceChildren(...draft.slots.map((slot) => el('li', slotLabel(slot))));
     }
@@ -218,7 +240,7 @@ export function bindConsultationScheduleAdmin(document, {
   }
 
   function selectStudent(id) {
-    if (!inquiryFor(id)) return false;
+    if (!personFor(id)) return false;
     if (state.draft?.owner === id) return true;
     state.selection += 1;
     state.draft = draftFromServer(id);
@@ -246,7 +268,7 @@ export function bindConsultationScheduleAdmin(document, {
     const planner = canonicalPlanner(data);
     if (!planner) throw new Error(RESPONSE_COPY);
     state.data = planner;
-    if (state.draft && !inquiryFor(state.draft.owner)) {
+    if (state.draft && !personFor(state.draft.owner)) {
       state.selection += 1;
       state.draft = null;
     } else if (state.draft && state.draft.owner === resetOwner) {
@@ -303,8 +325,11 @@ export function bindConsultationScheduleAdmin(document, {
     let value;
     try {
       value = captureDraft();
-      if (!value.course || !value.unit) throw new Error('과정과 단원을 입력해 주세요.');
-      if (STATUS_COUNTED.has(value.status) && !value.reviewed) throw new Error('현재 과정 구성을 확인하고 과정 구성 확인란에 체크해 주세요.');
+      value.student = isStudentKey(value.inquiry);
+      if (!value.student) {
+        if (!value.course || !value.unit) throw new Error('과정과 단원을 입력해 주세요.');
+        if (STATUS_COUNTED.has(value.status) && !value.reviewed) throw new Error('현재 과정 구성을 확인하고 과정 구성 확인란에 체크해 주세요.');
+      }
     } catch (error) { byId('scheduleResult').textContent = scheduleErrorCopy(error); return; }
     // Same student + same canonical payload (an uncertain retry) reuses the request id, even after
     // switching students in between; any change to the payload mints a new one.
@@ -324,18 +349,24 @@ export function bindConsultationScheduleAdmin(document, {
     state.saving = intent;
     render();
     try {
-      const response = await call('admin_save_schedule_assignment', {
-        p_request_id: pending.id, p_inquiry_id: value.inquiry, p_expected_revision: value.expected,
-        p_course_title: value.course, p_unit_title: value.unit, p_mode: value.mode, p_status: value.status,
-        p_mix_reviewed: value.reviewed, p_slots: value.slots,
-      });
+      const response = value.student
+        ? await call('admin_save_individual_recurring_schedule', {
+          p_request_id: pending.id, p_student_id: value.inquiry.slice(STUDENT_PREFIX.length), p_expected_revision: value.expected,
+          p_mode: value.mode, p_effective_from: kstDateValue(), p_effective_to: null, p_slots: value.slots,
+        })
+        : await call('admin_save_schedule_assignment', {
+          p_request_id: pending.id, p_inquiry_id: value.inquiry, p_expected_revision: value.expected,
+          p_course_title: value.course, p_unit_title: value.unit, p_mode: value.mode, p_status: value.status,
+          p_mix_reviewed: value.reviewed, p_slots: value.slots,
+        });
       // A valid envelope must echo exactly this intent; either way, success is only shown once the
       // canonical planner still proves it. Reload without resetting any draft until that is proven.
-      const envelopeOk = validSaveEnvelope(response, value, capacity());
+      const envelopeOk = value.student ? response?.result === 'saved' : validSaveEnvelope(response, value, capacity());
+      const proves = (assignment) => (value.student ? studentScheduleMatchesIntent(assignment, value) : assignmentMatchesIntent(assignment, value));
       if (!owns()) return;
       const reloaded = await load(null);
       if (!owns()) return;
-      if (!reloaded || !assignmentMatchesIntent(assignmentFor(value.inquiry), value)) {
+      if (!reloaded || !proves(assignmentFor(value.inquiry))) {
         // Indeterminate: keep the request id for a same-payload retry and leave every draft as is.
         if (sameIntent()) byId('scheduleResult').textContent = reloaded ? UNCONFIRMED_COPY : UNCONFIRMED_RELOAD_FAILED_COPY;
         return;

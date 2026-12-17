@@ -319,12 +319,12 @@
   </section><!-- /admissionsSection -->
 
   <section id=consultationScheduleSection class="operations-surface schedule-planner" hidden aria-labelledby=schedulePlannerTitle>
-    <p class=operations-notice><strong>정원 판단 기록</strong><span>학생 이름과 시작시간만 고르면 평일 120분 · 토요일 180분으로 자동 계산합니다. 학원 전체 동시 정원(6명)은 저장할 때 서버가 최종 확인하며, 기존 수강·고정 반 시간표는 바꾸지 않습니다.</span></p>
+    <p class=operations-notice><strong>정원 판단 기록</strong><span>학생 이름과 시작시간만 고르면 평일 120분 · 토요일 180분으로 자동 계산합니다. 학원 전체 동시 정원(6명)은 저장할 때 서버가 최종 확인합니다. 상담 학생은 정원 판단 기록만 남기고, 재원생은 저장하면 개인 정기 시간표가 바뀝니다.</span></p>
     <p id=scheduleError class=error role=alert></p><p id=scheduleResult class=student-registry-message role=status aria-live=polite></p>
     <section class="schedule-card schedule-students" aria-labelledby=scheduleStudentsTitle>
-      <div class=schedule-card-head><div><p class=eyebrow>STEP 1</p><h2 id=scheduleStudentsTitle>학생 선택</h2><p class=meta>이름을 누른 뒤 시작 시간을 누르세요. 이름을 시간표 칸으로 끌어다 놓아도 됩니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button></div>
-      <div id=scheduleStudentChips class=schedule-chips role=group aria-label="상담 완료 학생"></div>
-      <p id=scheduleStudentsEmpty class=meta hidden>시간을 배정할 상담 완료 학생이 없습니다.</p>
+      <div class=schedule-card-head><div><p class=eyebrow>STEP 1</p><h2 id=scheduleStudentsTitle>학생 선택</h2><p class=meta>상담 학생과 학생명부의 재원생이 함께 나옵니다. 이름을 누른 뒤 시작 시간을 누르세요. 재원생은 현재 시간표를 바꿀 수 있습니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button></div>
+      <div id=scheduleStudentChips class=schedule-chips role=group aria-label="배정 대상 학생"></div>
+      <p id=scheduleStudentsEmpty class=meta hidden>시간을 배정할 상담 학생이나 재원생이 없습니다.</p>
       <fieldset class=schedule-mode><legend>관리 방식</legend>
         <label class=schedule-mode-option><input id=scheduleModeBasic type=radio name=scheduleMode value=basic checked><span><strong>기본</strong><small>평일 3일 × 120분</small></span></label>
         <label class=schedule-mode-option><input id=scheduleModeIntensive type=radio name=scheduleMode value=intensive><span><strong>집중</strong><small>평일 2일 × 120분 + 토 180분</small></span></label>
@@ -343,9 +343,10 @@
         <div><dt>요일별 자동 구간</dt><dd id=scheduleConfirmSlots><ol id=scheduleSelectedSummary class=schedule-selected-summary></ol></dd></div>
       </dl>
       <form id=scheduleAssignmentForm novalidate>
-        <div class=form-two><label>과정<input id=scheduleCourse maxlength=120 required autocomplete=off></label><label>단원<input id=scheduleUnit maxlength=200 required autocomplete=off></label></div>
-        <label>상태<select id=scheduleStatus><option value=consulting>상담중</option><option value=trial>체험예약</option><option value=confirmed>등록확정</option><option value=paused>휴원</option><option value=ended>종료</option></select></label>
-        <label class=check><input id=scheduleMixReviewed type=checkbox> 이번 저장 전에 선택한 시간대의 정원과 과정 구성을 직접 확인했습니다.</label>
+        <p id=scheduleStudentNote class=meta hidden></p>
+        <div class=form-two data-inquiry-only><label>과정<input id=scheduleCourse maxlength=120 required autocomplete=off></label><label>단원<input id=scheduleUnit maxlength=200 required autocomplete=off></label></div>
+        <label data-inquiry-only>상태<select id=scheduleStatus><option value=consulting>상담중</option><option value=trial>체험예약</option><option value=confirmed>등록확정</option><option value=paused>휴원</option><option value=ended>종료</option></select></label>
+        <label class=check data-inquiry-only><input id=scheduleMixReviewed type=checkbox> 이번 저장 전에 선택한 시간대의 정원과 과정 구성을 직접 확인했습니다.</label>
         <button id=scheduleSave type=submit disabled>학습시간 배정 저장</button>
       </form>
     </section>
