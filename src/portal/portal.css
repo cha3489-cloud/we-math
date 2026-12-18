@@ -591,3 +591,38 @@ body.admin-authenticated{font-family:var(--font-sans);font-size:13px}
 }
 @media(max-width:360px){.home-kpi-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){.admin-sidebar{transition:none}.admin-authenticated .admin-sidebar-nav button,.home-action button,.view-switch [role=tab]{transition:none}}
+
+/* 학생 화면 밝은 테마: body.student-portal 에만 적용(관리자·강사 화면은 그대로) */
+body.student-portal{--navy:#1f6f5c;--navy-deep:#17594a;--mint:#c9eee0;--mint-soft:#eefaf5;--cream:#f4fbf8;--paper:#fff;--line:#e0ece6;--line-strong:#c9dbd2;--shadow:0 14px 40px rgba(31,111,92,.10);background:linear-gradient(180deg,#e6f6ef 0,#f4fbf8 340px,#fbfdfc 100%) fixed}
+body.student-portal::before{height:300px;background:radial-gradient(circle at 12% 0,#d4f1e5 0,transparent 55%),radial-gradient(circle at 92% 8%,#fff3d6 0,transparent 45%)}
+body.student-portal::after{background-image:radial-gradient(rgba(31,111,92,.07) 1px,transparent 1px)}
+body.student-portal .portal-header{color:var(--ink)}
+body.student-portal .brand small{color:var(--muted)}
+body.student-portal .brand-mark{border-color:var(--navy);background:var(--navy);color:#fff}
+body.student-portal .header-action{border-color:var(--line-strong)!important;background:#fff!important;color:var(--navy)!important}
+body.student-portal .panel,body.student-portal .card{border-radius:20px;box-shadow:0 8px 28px rgba(31,111,92,.07)}
+body.student-portal .card:hover{border-color:#a9d6c4;box-shadow:0 16px 36px rgba(31,111,92,.12)}
+body.student-portal button{border-radius:12px;background:linear-gradient(135deg,#2a8a72,#1f6f5c);box-shadow:0 4px 12px rgba(31,111,92,.20)}
+body.student-portal button:hover:not(:disabled){background:linear-gradient(135deg,#247a64,#195e4e)}
+body.student-portal button.secondary{background:#fff;color:var(--navy);box-shadow:none}
+body.student-portal .auth-intro{background:linear-gradient(145deg,#2a8a72 0,#37a58a 55%,#7fd0b3 100%)}
+body.student-portal .auth-intro .portal-kicker,body.student-portal .auth-principle span{color:#fff}
+body.student-portal .auth-principle span{background:rgba(255,255,255,.25);color:#fff}
+body.student-portal .auth-intro>p:not(.portal-kicker){color:rgba(255,255,255,.92)}
+body.student-portal .student-hero{background:linear-gradient(135deg,#e1f6ed 0,#f3fbf7 55%,#fff6dd 100%);color:var(--ink);border:1px solid #cfe9dd;border-radius:24px}
+body.student-portal .student-hero .portal-kicker{color:var(--navy)}
+body.student-portal .student-hero p:not(.portal-kicker){color:#4d5e59}
+body.student-portal .summary{border-color:#cfe9dd;background:#fff;color:var(--navy);box-shadow:0 6px 18px rgba(31,111,92,.08)}
+body.student-portal .student-status-nav{border-radius:16px;box-shadow:0 6px 18px rgba(31,111,92,.06)}
+body.student-portal .student-status-nav a:hover{background:var(--mint-soft)}
+body.student-portal .group-icon{border-radius:14px}
+body.student-portal .group-priority{border-color:#f6d3c9;background:#fff6f2}
+body.student-portal .overview-card{border-radius:18px;box-shadow:0 6px 18px rgba(31,111,92,.06)}
+body.student-portal .overview-card.overview-next{background:linear-gradient(160deg,#eefaf5,#fff)}
+body.student-portal .overview-next-time{color:var(--navy);font-size:1.25rem}
+body.student-portal .badge{padding:5px 12px}
+body.student-portal .empty-state{border-color:#bfe0d1;background:#f7fcfa}
+body.student-portal .mobile-action-bar{background:rgba(255,255,255,.94)}
+html:has(body.student-portal){background:#f4fbf8}
+body.student-portal::before{height:420px;-webkit-mask-image:linear-gradient(#000 40%,transparent);mask-image:linear-gradient(#000 40%,transparent)}
+body.student-portal{background:#f4fbf8}
