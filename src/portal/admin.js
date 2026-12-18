@@ -135,6 +135,17 @@ function refreshAdmissions(navigation) {
       client: supabase,
       isCurrent: () => isCurrentAdminNavigation(admissionsNavigation),
       onCommitted: () => studentRegistry.loadRemote(),
+      // Same destination as the topbar student search: the student list filtered by name.
+      onOpenStudent: async (name) => {
+        const loaded = await navigateTo('students');
+        if (!loaded) return;
+        const search = byId('studentRegistrySearch');
+        search.value = name;
+        byId('studentRegistryStatus').value = '';
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        search.focus({ preventScroll: true });
+        search.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      },
     });
   }
   return admissionsAdmin.refresh();

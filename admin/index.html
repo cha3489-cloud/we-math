@@ -324,6 +324,16 @@
             <div class=attendance-actions><button id=admissionsIndividualConfirm type=button>학생·보호자·개인 시간표 등록 확정</button><button id=admissionsIndividualCancel type=button class=secondary>취소</button></div>
           </div>
         </section>
+        <section id=admissionsNextSteps class=admissions-convert hidden aria-labelledby=admissionsNextStepsTitle>
+          <h3 id=admissionsNextStepsTitle>등록 완료 — 다음 단계</h3>
+          <ol class=prototype-help>
+            <li>학생 관리에서 이 학생을 열어 출결번호를 발급합니다.</li>
+            <li>학습계획 태블릿 QR 등록을 진행합니다.</li>
+            <li>학부모에게 보낼 첫 안내 문구를 복사해 직접 보냅니다. 학부모 메시지는 자동으로 발송하지 않습니다.</li>
+          </ol>
+          <div class=attendance-actions><button id=admissionsNextOpenStudent type=button>학생 관리에서 열기</button><button id=admissionsNextCopy type=button class=secondary>학부모 첫 안내 문구 복사</button></div>
+          <p id=admissionsNextCopyResult class=meta role=status aria-live=polite></p>
+        </section>
         <section aria-labelledby=admissionsHistoryTitle><h3 id=admissionsHistoryTitle>변경 이력</h3><ol id=admissionsHistory class=admissions-history></ol></section>
       </aside>
     </div>

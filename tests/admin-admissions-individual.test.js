@@ -141,3 +141,58 @@ describe('입학상담 → 개인수업으로 등록', () => {
     expect(ctx.onCommitted).not.toHaveBeenCalled();
   });
 });
+
+describe('개인수업 등록 직후 다음 단계', () => {
+
+  it('shows the next steps only after a successful registration, for that inquiry', async () => {
+    const ctx = setup();
+    await ctx.admissions.refresh();
+    await open(ctx);
+    expect(ctx.d.getElementById('admissionsNextSteps').hidden).toBe(true);
+    await click(ctx.d, 'admissionsIndividualReview');
+    await click(ctx.d, 'admissionsIndividualConfirm');
+    const panel = ctx.d.getElementById('admissionsNextSteps');
+    expect(panel.hidden).toBe(false);
+    for (const text of ['출결번호', '태블릿 QR', '직접', '자동으로 발송하지 않습니다']) expect(panel.textContent).toContain(text);
+  });
+
+  it('keeps the next steps hidden when registration fails', async () => {
+    const ctx = setup({ register: () => ({ error: { code: 'P0001', message: 'schedule capacity exceeded' } }) });
+    await ctx.admissions.refresh();
+    await open(ctx);
+    await click(ctx.d, 'admissionsIndividualReview');
+    await click(ctx.d, 'admissionsIndividualConfirm');
+    expect(ctx.d.getElementById('admissionsNextSteps').hidden).toBe(true);
+  });
+
+  it('opens the student list searched by name and copies a warm first notice with the registered times, without sending anything', async () => {
+    const onOpenStudent = vi.fn();
+    const writeText = vi.fn(async () => {});
+    const d = new JSDOM(`<main>${sectionHtml}</main>`).window.document;
+    const calls = [];
+    const handlers = {
+      admin_admissions_board: () => ({ data: { counts: {}, state: null, total: 1, offset: 0, limit: 50, has_more: false, items: [row('consulted')] } }),
+      admin_admission_detail: () => ({ data: { ...detail('consulted'), phone_matches: [] } }),
+      admin_schedule_planner: () => ({ data: planner([assignment()]) }),
+      admin_register_inquiry_individual: () => ({ data: { result: 'registered', inquiry_id: I1, student_id: 'st-1', schedule: null } }),
+    };
+    const client = { rpc: vi.fn(async (name, args) => { calls.push([name, args]); return handlers[name](args); }) };
+    const admissions = bindAdmissionsAdmin(d, {
+      client, onCommitted: async () => {}, onOpenStudent, copyText: writeText, today: () => '2026-12-18',
+      newRequestId: () => '00000000-0000-4000-8000-000000000001',
+    });
+    await admissions.refresh();
+    d.querySelector(`#admissionsList > li[data-inquiry-id="${I1}"] button`).click(); await flush();
+    await click(d, 'admissionsIndividualReview');
+    await click(d, 'admissionsIndividualConfirm');
+    await click(d, 'admissionsNextOpenStudent');
+    expect(onOpenStudent).toHaveBeenCalledWith('상담생');
+    await click(d, 'admissionsNextCopy');
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const text = writeText.mock.calls[0][0];
+    for (const part of ['상담생', '월 15:00 → 17:00', '수 17:30 → 19:30', '금 20:00 → 22:00', '2026-12-18']) expect(text).toContain(part);
+    expect(text).not.toMatch(/01012345678|어머니/);
+    expect(d.getElementById('admissionsNextCopyResult').textContent).toContain('복사했습니다');
+    expect(calls.every(([name]) => !/message|solapi|notify|send/i.test(name))).toBe(true);
+  });
+});

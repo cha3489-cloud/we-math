@@ -123,6 +123,20 @@ export function isoToKstInput(iso) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
+// First notice the admin copies and sends by hand (never sent automatically). Only the student's name,
+// the registered weekly times and the start date; no phone number, guardian name or consultation note.
+export function firstGuardianNotice({ name, timeLines, startOn }) {
+  return [
+    '안녕하세요, 시퀀스 수학입니다.',
+    `${name} 학생의 정기 수업 시간이 아래와 같이 정해졌습니다.`,
+    '',
+    ...timeLines.map((line) => `· ${line}`),
+    '',
+    `시작일: ${startOn}`,
+    '출결번호와 첫 수업 준비는 따로 안내드리겠습니다. 궁금한 점은 편하게 문의해 주세요.',
+  ].join('\n');
+}
+
 const ADMISSION_FUNCTIONS = [
   'admin_admissions_board', 'admin_admission_detail', 'admin_create_admission_inquiry',
   'admin_transition_admission', 'admin_set_admission_choices', 'admin_convert_admission',
