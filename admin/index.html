@@ -313,6 +313,17 @@
             <div class=attendance-actions><button id=admissionsConvertConfirm type=button>학생·보호자·수강 등록 확정</button><button id=admissionsConvertCancel type=button class=secondary>취소</button></div>
           </div>
         </section>
+        <section id=admissionsIndividual class=admissions-convert hidden aria-labelledby=admissionsIndividualTitle>
+          <h3 id=admissionsIndividualTitle>개인수업으로 등록</h3>
+          <p class=prototype-help>학습시간 배정에서 고른 시간을 개인 정기 시간표로 만들고 학생·보호자를 등록합니다. 반 시간표를 고르지 않으며, 학부모 메시지는 보내지 않습니다.</p>
+          <label>등록일<input id=admissionsIndividualOn type=date></label>
+          <label id=admissionsIndividualDuplicateLabel class=check hidden><input id=admissionsIndividualDuplicate type=checkbox> <span id=admissionsIndividualDuplicateText></span></label>
+          <button id=admissionsIndividualReview type=button class=secondary>등록 내용 확인</button>
+          <div id=admissionsIndividualSummary class=admissions-summary hidden>
+            <ul id=admissionsIndividualSummaryList></ul>
+            <div class=attendance-actions><button id=admissionsIndividualConfirm type=button>학생·보호자·개인 시간표 등록 확정</button><button id=admissionsIndividualCancel type=button class=secondary>취소</button></div>
+          </div>
+        </section>
         <section aria-labelledby=admissionsHistoryTitle><h3 id=admissionsHistoryTitle>변경 이력</h3><ol id=admissionsHistory class=admissions-history></ol></section>
       </aside>
     </div>

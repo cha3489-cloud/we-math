@@ -126,6 +126,7 @@ export function isoToKstInput(iso) {
 const ADMISSION_FUNCTIONS = [
   'admin_admissions_board', 'admin_admission_detail', 'admin_create_admission_inquiry',
   'admin_transition_admission', 'admin_set_admission_choices', 'admin_convert_admission',
+  'admin_register_inquiry_individual',
 ];
 // Only "this exact RPC does not exist yet" (migration not applied) counts as missing.
 // Permission, network and every other error is surfaced to the admin.
@@ -149,6 +150,11 @@ const ERROR_COPY = [
   [/schedule not available/, '선택한 시간표는 현재 운영 중이 아닙니다.'],
   [/already actively enrolled/, '이 학생은 이미 같은 과정에 재원 중입니다.'],
   [/admission not ready for enrollment/, '상담 완료 또는 결정 대기 상태에서만 등록 전환할 수 있습니다.'],
+  [/schedule assignment changed/, '학습시간 배정이 확인 이후에 바뀌었습니다. 등록 내용을 다시 확인해 주세요.'],
+  [/possible duplicate student/, '같은 연락처의 기존 학생이 있습니다. 새 학생으로 등록하는 것이 맞는지 확인란에 체크해 주세요.'],
+  [/invalid registration date/, '등록일은 오늘 기준 한 달 전부터 3개월 뒤까지만 선택할 수 있습니다.'],
+  [/learning time assignment required/, '학습시간 배정에서 이 학생의 시간을 먼저 저장해 주세요.'],
+  [/schedule capacity exceeded/, '학원 동시 정원 6명을 초과해 등록하지 못했습니다. 학습시간을 다시 확인해 주세요.'],
   [/schedule choice required/, '선택한 순위의 시간표가 없습니다.'],
   [/student not found/, '연결할 학생을 찾지 못했습니다.'],
   [/invalid admission transition/, '지금 상태에서는 할 수 없는 변경입니다.'],
