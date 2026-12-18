@@ -20,6 +20,8 @@ const RECONCILED_COPY = '학습시간 배정을 저장했습니다. 저장 응�
 // A save the canonical planner cannot prove (null/malformed/contradictory envelope, or a reload that
 // shows something else) may or may not have committed: never claimed as saved, never as failed.
 const UNCONFIRMED_COPY = '저장 결과 확인 필요: 서버 시간표에서 제출한 내용이 저장된 것을 확인하지 못했습니다. 작성 중인 내용은 그대로 두었습니다. 저장됐는지 확인하고, 필요하면 같은 내용 그대로 다시 저장하세요.';
+// The selector also lists first-consultation (consult_scheduled) inquiries so the consultation page can
+// be opened for them; this post-consultation decision record is saved only after the consultation.
 const RELOADED_COPY = '저장된 일정을 다시 표시했습니다.';
 const RELOAD_FAILED_COPY = '최신 시간표를 다시 불러오지 못했습니다. 새로고침해 주세요.';
 const UNCONFIRMED_RELOAD_FAILED_COPY = '저장 결과 확인 필요: 저장 결과를 확인할 수 없고 최신 시간표도 다시 불러오지 못했습니다. 새로고침한 뒤 저장됐는지 확인해 주세요.';
@@ -125,7 +127,7 @@ export function bindConsultationScheduleAdmin(document, {
       return chip;
     };
     const chips = [
-      ...rows.map((row) => makeChip(row.id, row.student_name, [row.grade, assignmentFor(row.id) ? '배정됨' : ''])),
+      ...rows.map((row) => makeChip(row.id, row.student_name, [row.grade, row.state === 'consult_scheduled' ? '상담 예약' : '', assignmentFor(row.id) ? '배정됨' : ''])),
       ...students.map((row) => makeChip(`${STUDENT_PREFIX}${row.id}`, row.name, [row.grade, '재원생', row.schedule ? '시간표 있음' : '시간표 없음'])),
     ];
     byId('scheduleStudentChips').replaceChildren(...chips);
@@ -233,10 +235,21 @@ export function bindConsultationScheduleAdmin(document, {
     }
     byId('scheduleAssignmentForm').setAttribute('aria-busy', String(lock));
   }
+  // 상담용 시간표 entry for the explicitly selected inquiry of a validated planner only. The UUID
+  // travels in the fragment (never sent to a server; the page erases it at once); no name or contact.
+  function syncConsultationLink() {
+    const link = byId('scheduleConsultationLink');
+    if (!link) return;
+    const owner = state.draft?.owner && inquiryFor(state.draft.owner) ? state.draft.owner : '';
+    link.hidden = !owner;
+    if (owner) link.setAttribute('href', `../consultation-schedule/#inquiry=${owner}`);
+    else link.removeAttribute('href');
+  }
   function render() {
     syncChips();
     renderTable();
     renderDraftPanel();
+    syncConsultationLink();
   }
 
   function selectStudent(id) {

@@ -60,6 +60,13 @@ describe('Vite multi-page build', () => {
       expect(headers).toContain('Cache-Control: no-store');
       expect(headers).toContain('Referrer-Policy: no-referrer');
       expect(headers).toContain('X-Robots-Tag: noindex, nofollow');
+      // The consultation-only page is its own no-referrer, noindex entry and the fresh bundle never
+      // references sessionStorage (Supabase Realtime's probe is rewritten to memory-only storage).
+      const consultationHtml = readFileSync(join(outDir, 'consultation-schedule', 'index.html'), 'utf8');
+      expect(consultationHtml).toMatch(/name=["']?referrer["']? content=["']?no-referrer/);
+      expect(consultationHtml).toMatch(/noindex/);
+      expect(headers).toContain('/consultation-schedule/*');
+      expect(javascript).not.toContain('sessionStorage');
     } finally {
       if (previousUrl === undefined) delete process.env.VITE_SUPABASE_URL; else process.env.VITE_SUPABASE_URL = previousUrl;
       if (previousKey === undefined) delete process.env.VITE_SUPABASE_ANON_KEY; else process.env.VITE_SUPABASE_ANON_KEY = previousKey;

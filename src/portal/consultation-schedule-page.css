@@ -1,0 +1,41 @@
+/* 상담용 시간표 — single-column, touch-first consultation surface. */
+*, *::before, *::after { box-sizing: border-box; }
+body.consult-app { margin: 0; font-family: system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; color: #16181b; background: #f6f7f5; -webkit-text-size-adjust: 100%; }
+.consult { max-width: 960px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.consult-header h1 { font-size: 1.35rem; margin: 0 0 4px; }
+.consult-lede, .consult-note { margin: 0; color: #4a5057; }
+.consult-notice, .consult-error, .consult-result { margin: 0; }
+.consult-error:empty, .consult-result:empty { display: none; }
+.consult-error { color: #a1261c; font-weight: 600; }
+.consult-result { color: #1d5c3a; font-weight: 600; }
+.consult-planner, .consult-summary { background: #fff; border: 1px solid #dde1dc; border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+.consult-planner[hidden], .consult-summary[hidden], .consult-notice[hidden] { display: none; }
+.consult-planner h2, .consult-summary h2 { font-size: 1.05rem; margin: 0; }
+.consult-mode { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.consult-mode label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid #c9cfc8; border-radius: 10px; touch-action: manipulation; }
+.consult-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.consult-table { border-collapse: collapse; min-width: 560px; width: 100%; }
+.consult-table caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+.consult-table th, .consult-table td { border: 1px solid #e3e6e2; padding: 2px; text-align: center; font-size: .9rem; }
+.consult-table tbody th { position: sticky; left: 0; background: #fff; }
+.consult-cell { width: 100%; min-width: 64px; min-height: 44px; border: 0; border-radius: 6px; font: inherit; color: inherit; cursor: pointer; background: #e8f4ec; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.consult-cell[data-availability=few] { background: #fff3d6; }
+.consult-cell[data-availability=full], .consult-cell[data-availability=unknown] { background: #f1e3e1; color: #6d6d6d; cursor: not-allowed; }
+.consult-cell[aria-pressed=true] { outline: 3px solid #173f3a; background: #173f3a; color: #fff; }
+.consult-cell[data-in-class=true] { box-shadow: inset 0 0 0 2px #173f3a; }
+.consult-cell:focus-visible { outline: 3px solid #2f6fd6; outline-offset: 1px; }
+.consult-cell:disabled:not([aria-pressed=true]) { opacity: .75; }
+.consult-legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; font-size: .9rem; }
+.consult-scroll-hint { margin: 0; color: #4a5057; font-size: .9rem; }
+.consult-open::before, .consult-few::before, .consult-full::before, .consult-unknown::before { content: ''; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.consult-open::before { background: #e8f4ec; } .consult-few::before { background: #fff3d6; } .consult-full::before, .consult-unknown::before { background: #f1e3e1; }
+.consult-selected { margin: 0; padding-left: 20px; }
+.consult-primary { min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: #173f3a; color: #fff; font: inherit; font-weight: 600; touch-action: manipulation; }
+.consult-primary:disabled { background: #9aa39d; }
+@media (max-width: 480px) {
+  .consult { padding: 12px; grid-template-columns: 1fr; }
+  .consult-mode { flex-direction: column; }
+  .consult-mode label { width: 100%; }
+  .consult-primary { width: 100%; }
+  .consult-table th, .consult-table td { font-size: .85rem; }
+}

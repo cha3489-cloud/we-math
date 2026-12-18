@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang=ko>
+<head>
+<meta charset=UTF-8>
+<meta name=viewport content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name=robots content="noindex, nofollow">
+<meta name=referrer content=no-referrer>
+<meta name=theme-color content=#173f3a>
+<title>상담용 시간표 | 시퀀스 수학</title>
+<link rel=stylesheet href=/src/portal/consultation-schedule-page.css>
+</head>
+<body class=consult-app>
+<main class=consult>
+  <header class=consult-header>
+    <h1>시퀀스 수학 · 상담용 시간표</h1>
+    <p class=consult-lede>요일과 시작 시간을 고르면 수업 구간이 자동으로 정해집니다. 평일 120분, 토요일 180분입니다.</p>
+  </header>
+
+  <p id=consultNoTarget class=consult-notice hidden>열린 상담이 없습니다. 운영자 화면의 학습시간 배정에서 상담 학생을 선택해 다시 여세요.</p>
+  <p id=consultError class=consult-error role=alert></p>
+  <p id=consultResult class=consult-result role=status aria-live=polite></p>
+
+  <section id=consultPlanner class=consult-planner hidden aria-labelledby=consultPlannerTitle>
+    <h2 id=consultPlannerTitle>시간 선택</h2>
+    <fieldset class=consult-mode><legend>수업 방식</legend>
+      <label><input type=radio name=consultMode value=basic checked><span>기본 · 평일 3일 × 120분</span></label>
+      <label><input type=radio name=consultMode value=intensive><span>집중 · 평일 2일 × 120분 + 토 180분</span></label>
+    </fieldset>
+    <p class=consult-legend><span class=consult-open>가능</span><span class=consult-few>마감 임박</span><span class=consult-full>마감</span><span class=consult-unknown>확인 불가</span></p>
+    <p class=consult-scroll-hint>표를 좌우로 밀어 목·금·토 시간도 확인하세요.</p>
+    <div class=consult-table-scroll><table id=consultTable class=consult-table>
+      <caption>시작 시간별 자리 현황</caption>
+      <thead><tr><th scope=col>시간</th><th scope=col>월</th><th scope=col>화</th><th scope=col>수</th><th scope=col>목</th><th scope=col>금</th><th scope=col>토</th></tr></thead>
+      <tbody id=consultBody></tbody>
+    </table></div>
+  </section>
+
+  <section id=consultSummary class=consult-summary hidden aria-labelledby=consultSummaryTitle>
+    <h2 id=consultSummaryTitle>고른 수업 구간</h2>
+    <p id=consultDraftStatus class=consult-draft role=status aria-live=polite></p>
+    <ol id=consultSelected class=consult-selected></ol>
+    <p class=consult-note>여기서 저장하는 것은 <strong>상담 후보</strong>입니다. 확정 일정이 아니며, 등록·수강·출결은 만들지 않습니다.</p>
+    <button id=consultSave type=button class=consult-primary disabled>상담 후보로 저장</button>
+  </section>
+</main>
+<script type=module src=/src/consultation-schedule/main.js></script>
+</body>
+</html>

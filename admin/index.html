@@ -322,7 +322,7 @@
     <p class=operations-notice><strong>정원 판단 기록</strong><span>학생 이름과 시작시간만 고르면 평일 120분 · 토요일 180분으로 자동 계산합니다. 학원 전체 동시 정원(6명)은 저장할 때 서버가 최종 확인합니다. 상담 학생은 정원 판단 기록만 남기고, 재원생은 저장하면 개인 정기 시간표가 바뀝니다.</span></p>
     <p id=scheduleError class=error role=alert></p><p id=scheduleResult class=student-registry-message role=status aria-live=polite></p>
     <section class="schedule-card schedule-students" aria-labelledby=scheduleStudentsTitle>
-      <div class=schedule-card-head><div><p class=eyebrow>STEP 1</p><h2 id=scheduleStudentsTitle>학생 선택</h2><p class=meta>상담 학생과 학생명부의 재원생이 함께 나옵니다. 이름을 누른 뒤 시작 시간을 누르세요. 재원생은 현재 시간표를 바꿀 수 있습니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button></div>
+      <div class=schedule-card-head><div><p class=eyebrow>STEP 1</p><h2 id=scheduleStudentsTitle>학생 선택</h2><p class=meta>상담 학생과 학생명부의 재원생이 함께 나옵니다. 이름을 누른 뒤 시작 시간을 누르세요. 재원생은 현재 시간표를 바꿀 수 있습니다.</p></div><button id=scheduleRefresh type=button class="secondary small">새로고침</button><a id=scheduleConsultationLink class="button secondary small" target=_blank rel="noopener noreferrer" hidden>선택한 상담 학생으로 상담용 시간표 열기</a></div>
       <div id=scheduleStudentChips class=schedule-chips role=group aria-label="배정 대상 학생"></div>
       <p id=scheduleStudentsEmpty class=meta hidden>시간을 배정할 상담 학생이나 재원생이 없습니다.</p>
       <fieldset class=schedule-mode><legend>관리 방식</legend>
