@@ -7,7 +7,7 @@
 // registry through onCommitted. A post-commit refresh failure still says the change completed.
 import { createRefreshCoordinator, REFRESH_FAILED_COPY } from './operations-dashboard.js';
 import {
-  STATE_LABELS, admissionErrorCopy, boardView, calendarDateText, canConvert, firstClass, isAdmissionsBackendMissing, isoToKstInput,
+  STATE_LABELS, admissionErrorCopy, boardView, calendarDateText, canConvert, firstClass, firstGuardianNotice, isAdmissionsBackendMissing, isoToKstInput,
   kstDateTimeText, kstInputToIso, nextActions, scheduleLabel, validateChoices,
 } from './admissions.js';
 import { requestIdFor } from '../request-id.js';
@@ -24,7 +24,8 @@ function defaultToday() {
 }
 
 export function bindAdmissionsAdmin(document, {
-  client, isCurrent = () => true, onCommitted = async () => {}, newRequestId = () => globalThis.crypto.randomUUID(), today = defaultToday,
+  client, isCurrent = () => true, onCommitted = async () => {}, onOpenStudent = () => {},
+  copyText = (text) => globalThis.navigator.clipboard.writeText(text), newRequestId = () => globalThis.crypto.randomUUID(), today = defaultToday,
 }) {
   const byId = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -35,7 +36,7 @@ export function bindAdmissionsAdmin(document, {
   };
   const state = {
     board: null, items: [], filter: '', listGeneration: 0, loadingMore: false,
-    selectedId: null, detail: null, renderedKey: '', busy: false, missing: false, pendingCreate: null, pendingRegister: null, reviewedIndividual: null, destroyed: false,
+    selectedId: null, detail: null, renderedKey: '', busy: false, missing: false, pendingCreate: null, pendingRegister: null, reviewedIndividual: null, nextSteps: null, destroyed: false,
   };
   const active = () => !state.destroyed && isCurrent();
   const setResult = (text) => { byId('admissionsResult').textContent = text; };
@@ -283,6 +284,9 @@ export function bindAdmissionsAdmin(document, {
       for (const radio of document.querySelectorAll('input[name=admissionsConvertPriority]')) radio.checked = radio.value === '1';
     }
 
+    const nextSteps = state.nextSteps && state.nextSteps.inquiryId === inquiry.id ? state.nextSteps : null;
+    byId('admissionsNextSteps').hidden = !nextSteps;
+    if (fresh) byId('admissionsNextCopyResult').textContent = '';
     const individual = ['consult_scheduled', 'consulted', 'decision_pending'].includes(inquiry.state);
     byId('admissionsIndividual').hidden = !individual;
     if (fresh) {
@@ -456,7 +460,10 @@ export function bindAdmissionsAdmin(document, {
       `등록일(정기 시간표 시작): ${on}`,
       '상담 후보 자리는 정기 시간표로 바뀌며, 입학 문자는 발송하지 않습니다.',
     ].map((line) => el('li', '', line)));
-    state.reviewedIndividual = { inquiryId: inquiry.id, revision: inquiry.revision, assignmentRevision: assignment.revision, on };
+    state.reviewedIndividual = {
+      inquiryId: inquiry.id, revision: inquiry.revision, assignmentRevision: assignment.revision, on,
+      name: inquiry.student_name, timeLines: assignment.slots.map((slot) => slotLabel(slot)),
+    };
     byId('admissionsIndividualSummary').hidden = false;
     setResult('');
     byId('admissionsIndividualConfirm').focus();
@@ -482,6 +489,7 @@ export function bindAdmissionsAdmin(document, {
       try {
         const data = await call('admin_register_inquiry_individual', { p_request_id: pending.id, ...payload });
         if (state.pendingRegister === pending) state.pendingRegister = null;
+        state.nextSteps = { inquiryId: reviewed.inquiryId, name: reviewed.name, timeLines: reviewed.timeLines, startOn: reviewed.on };
         return data;
       } catch (error) {
         if (/state changed|not ready|assignment required|assignment changed|possible duplicate|invalid registration date/.test(error?.message || '') && state.pendingRegister === pending) state.pendingRegister = null;
@@ -490,6 +498,22 @@ export function bindAdmissionsAdmin(document, {
     }, (data) => (data?.result === 'already_registered'
       ? '이미 개인수업으로 등록된 상담입니다. 기존 등록을 유지했습니다.'
       : '개인수업으로 등록했습니다. 학생 관리 명단에 반영했고, 상담 후보 자리는 정기 시간표로 바뀌었습니다.'), onCommitted);
+  }
+
+  function openRegisteredStudent() {
+    if (state.nextSteps) onOpenStudent(state.nextSteps.name);
+  }
+
+  async function copyFirstNotice() {
+    const steps = state.nextSteps;
+    if (!steps) return;
+    const out = byId('admissionsNextCopyResult');
+    try {
+      await copyText(firstGuardianNotice(steps));
+      out.textContent = '학부모 첫 안내 문구를 복사했습니다. 직접 붙여넣어 보내 주세요.';
+    } catch {
+      out.textContent = '복사하지 못했습니다. 브라우저 권한을 확인해 주세요.';
+    }
   }
 
   function cancelIndividual() {
@@ -543,6 +567,8 @@ export function bindAdmissionsAdmin(document, {
     ['admissionsIndividualReview', 'click', reviewIndividual],
     ['admissionsIndividualConfirm', 'click', confirmIndividual],
     ['admissionsIndividualCancel', 'click', cancelIndividual],
+    ['admissionsNextOpenStudent', 'click', openRegisteredStudent],
+    ['admissionsNextCopy', 'click', copyFirstNotice],
     ['admissionsNewForm', 'submit', createInquiry],
   ];
   for (const [id, type, fn] of listeners) byId(id).addEventListener(type, fn);
