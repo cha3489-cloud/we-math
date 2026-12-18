@@ -12,8 +12,12 @@ it('publishes the current operating status and academy address', () => {
   expect(html).not.toContain('og-byeongjeom-december-2026.png');
 });
 
-it('does not advertise the outdated opening status in social metadata', () => {
+it('shares a 1200 by 630 image that does not advertise the outdated opening status', () => {
   const html = readFileSync('index.html', 'utf8');
   expect(html).not.toContain('og-byeongjeom-december-2026.png');
-  expect(html).toContain('병점 개별 관리형 수학');
+  expect(html).toContain('https://sequencemath.co.kr/img/og-sequence-math.png');
+  expect(html).toContain('name="twitter:card" content="summary_large_image"');
+  const png = readFileSync('public/img/og-sequence-math.png');
+  expect(png.readUInt32BE(16)).toBe(1200);
+  expect(png.readUInt32BE(20)).toBe(630);
 });
