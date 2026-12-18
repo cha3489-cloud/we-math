@@ -11,6 +11,7 @@ import {
   kstDateTimeText, kstInputToIso, nextActions, scheduleLabel, validateChoices,
 } from './admissions.js';
 import { requestIdFor } from '../request-id.js';
+import { canonicalPlanner, slotLabel } from './consultation-schedule.js';
 
 const BOARD_PAGE = 50;
 
@@ -34,7 +35,7 @@ export function bindAdmissionsAdmin(document, {
   };
   const state = {
     board: null, items: [], filter: '', listGeneration: 0, loadingMore: false,
-    selectedId: null, detail: null, renderedKey: '', busy: false, missing: false, pendingCreate: null, destroyed: false,
+    selectedId: null, detail: null, renderedKey: '', busy: false, missing: false, pendingCreate: null, pendingRegister: null, reviewedIndividual: null, destroyed: false,
   };
   const active = () => !state.destroyed && isCurrent();
   const setResult = (text) => { byId('admissionsResult').textContent = text; };
@@ -282,6 +283,19 @@ export function bindAdmissionsAdmin(document, {
       for (const radio of document.querySelectorAll('input[name=admissionsConvertPriority]')) radio.checked = radio.value === '1';
     }
 
+    const individual = ['consult_scheduled', 'consulted', 'decision_pending'].includes(inquiry.state);
+    byId('admissionsIndividual').hidden = !individual;
+    if (fresh) {
+      byId('admissionsIndividualOn').value = today();
+      byId('admissionsIndividualSummary').hidden = true;
+      state.reviewedIndividual = null;
+      const matches = detail.phone_matches || [];
+      byId('admissionsIndividualDuplicate').checked = false;
+      byId('admissionsIndividualDuplicateLabel').hidden = matches.length === 0;
+      byId('admissionsIndividualDuplicateText').textContent = matches.length
+        ? `같은 연락처의 기존 학생이 있습니다(${matches.map((m) => m.name).join(', ')}). 새 학생으로 등록하는 것이 맞습니다.` : '';
+    }
+
     byId('admissionsHistory').replaceChildren(...(detail.history || []).map((h) => {
       const change = h.from_state && h.from_state !== h.to_state
         ? `${STATE_LABELS[h.from_state] || h.from_state} → ${STATE_LABELS[h.to_state] || h.to_state}`
@@ -291,7 +305,7 @@ export function bindAdmissionsAdmin(document, {
   }
 
   // ── mutations ────────────────────────────────────────────────────────────
-  const BUSY_IDS = ['admissionsNewSubmit', 'admissionsChoicesSubmit', 'admissionsConvertReview', 'admissionsConvertConfirm'];
+  const BUSY_IDS = ['admissionsNewSubmit', 'admissionsChoicesSubmit', 'admissionsConvertReview', 'admissionsConvertConfirm', 'admissionsIndividualReview', 'admissionsIndividualConfirm'];
   function setBusy(busy) {
     state.busy = busy;
     for (const id of BUSY_IDS) byId(id).disabled = busy || (id === 'admissionsNewSubmit' && state.missing);
@@ -406,6 +420,83 @@ export function bindAdmissionsAdmin(document, {
     }, onCommitted);
   }
 
+  // What the admin reviewed: confirm sends exactly this inquiry revision, learning-time revision and date.
+  const individualMatches = () => (state.detail?.phone_matches || []);
+
+  // The learning-time candidate is the one saved in 학습시간 배정; the server re-checks its revision on registration.
+  async function reviewIndividual() {
+    const detail = state.detail;
+    if (!detail || state.busy || !active()) return;
+    const on = byId('admissionsIndividualOn').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) { setResult('등록일을 입력해 주세요.'); return; }
+    state.reviewedIndividual = null;
+    byId('admissionsIndividualSummary').hidden = true;
+    setBusy(true);
+    let planner;
+    try { planner = canonicalPlanner(await call('admin_schedule_planner')); } catch (error) { setBusy(false); if (active()) setResult(admissionErrorCopy(error)); return; }
+    setBusy(false);
+    if (!active()) return;
+    const inquiry = detail.inquiry;
+    if (state.detail?.inquiry.id !== inquiry.id || state.detail.inquiry.revision !== inquiry.revision) {
+      setResult('상담 정보가 바뀌었습니다. 내용을 다시 확인해 주세요.');
+      return;
+    }
+    const assignment = planner ? planner.assignmentFor(inquiry.id) : null;
+    if (!planner) { setResult('학습시간 배정 정보를 확인하지 못했습니다. 새로고침해 주세요.'); return; }
+    if (!assignment || !['consulting', 'trial', 'confirmed'].includes(assignment.status)) {
+      byId('admissionsIndividualSummary').hidden = true;
+      setResult(admissionErrorCopy({ message: 'learning time assignment required' }));
+      return;
+    }
+    byId('admissionsIndividualSummaryList').replaceChildren(...[
+      `학생: ${inquiry.student_name}${inquiry.grade ? ` (${inquiry.grade})` : ''}`,
+      `보호자: ${[inquiry.guardian_name, inquiry.guardian_phone].filter(Boolean).join(' · ')}`,
+      `관리 방식: ${assignment.mode === 'intensive' ? '집중 · 평일 2일 + 토요일' : '기본 · 평일 3일'}`,
+      ...assignment.slots.map((slot) => `정기 시간: ${slotLabel(slot)}`),
+      `등록일(정기 시간표 시작): ${on}`,
+      '상담 후보 자리는 정기 시간표로 바뀌며, 입학 문자는 발송하지 않습니다.',
+    ].map((line) => el('li', '', line)));
+    state.reviewedIndividual = { inquiryId: inquiry.id, revision: inquiry.revision, assignmentRevision: assignment.revision, on };
+    byId('admissionsIndividualSummary').hidden = false;
+    setResult('');
+    byId('admissionsIndividualConfirm').focus();
+  }
+
+  function confirmIndividual() {
+    const reviewed = state.reviewedIndividual;
+    const detail = state.detail;
+    if (!detail || !reviewed || byId('admissionsIndividualSummary').hidden || reviewed.inquiryId !== detail.inquiry.id) return;
+    const matches = individualMatches();
+    if (matches.length && !byId('admissionsIndividualDuplicate').checked) {
+      setResult('같은 연락처의 기존 학생이 있습니다. 새 학생으로 등록하는 것이 맞는지 확인란에 체크해 주세요.');
+      return;
+    }
+    const payload = {
+      p_inquiry_id: reviewed.inquiryId, p_expected_revision: reviewed.revision,
+      p_expected_assignment_revision: reviewed.assignmentRevision, p_confirm_new_student: matches.length > 0, p_registered_on: reviewed.on,
+    };
+    // An uncertain registration keeps its request id for an identical retry only.
+    const pending = requestIdFor(state.pendingRegister, payload, newRequestId);
+    state.pendingRegister = pending;
+    mutate(async () => {
+      try {
+        const data = await call('admin_register_inquiry_individual', { p_request_id: pending.id, ...payload });
+        if (state.pendingRegister === pending) state.pendingRegister = null;
+        return data;
+      } catch (error) {
+        if (/state changed|not ready|assignment required|assignment changed|possible duplicate|invalid registration date/.test(error?.message || '') && state.pendingRegister === pending) state.pendingRegister = null;
+        throw error;
+      }
+    }, (data) => (data?.result === 'already_registered'
+      ? '이미 개인수업으로 등록된 상담입니다. 기존 등록을 유지했습니다.'
+      : '개인수업으로 등록했습니다. 학생 관리 명단에 반영했고, 상담 후보 자리는 정기 시간표로 바뀌었습니다.'), onCommitted);
+  }
+
+  function cancelIndividual() {
+    byId('admissionsIndividualSummary').hidden = true;
+    byId('admissionsIndividualReview').focus();
+  }
+
   function cancelConversion() {
     byId('admissionsConvertSummary').hidden = true;
     byId('admissionsConvertReview').focus();
@@ -449,6 +540,9 @@ export function bindAdmissionsAdmin(document, {
     ['admissionsConvertReview', 'click', reviewConversion],
     ['admissionsConvertConfirm', 'click', confirmConversion],
     ['admissionsConvertCancel', 'click', cancelConversion],
+    ['admissionsIndividualReview', 'click', reviewIndividual],
+    ['admissionsIndividualConfirm', 'click', confirmIndividual],
+    ['admissionsIndividualCancel', 'click', cancelIndividual],
     ['admissionsNewForm', 'submit', createInquiry],
   ];
   for (const [id, type, fn] of listeners) byId(id).addEventListener(type, fn);
@@ -457,6 +551,8 @@ export function bindAdmissionsAdmin(document, {
   for (const radio of document.querySelectorAll('input[name=admissionsConvertPriority]')) radio.addEventListener('change', onPriority);
   byId('admissionsLinkStudent').addEventListener('change', onLink);
   byId('admissionsEnrolledOn').addEventListener('change', onLink);
+  const onIndividualDate = () => { byId('admissionsIndividualSummary').hidden = true; state.reviewedIndividual = null; };
+  byId('admissionsIndividualOn').addEventListener('change', onIndividualDate);
 
   function destroy() {
     state.destroyed = true;
@@ -464,6 +560,7 @@ export function bindAdmissionsAdmin(document, {
     for (const radio of document.querySelectorAll('input[name=admissionsConvertPriority]')) radio.removeEventListener('change', onPriority);
     byId('admissionsLinkStudent').removeEventListener('change', onLink);
     byId('admissionsEnrolledOn').removeEventListener('change', onLink);
+    byId('admissionsIndividualOn').removeEventListener('change', onIndividualDate);
   }
 
   return { refresh, destroy };
