@@ -1,3 +1,5 @@
+import { normalizedIndividualRecurringSchedule } from './individual-recurring-schedule.js';
+
 const toMinutes = (value) => {
   const match = /^(\d{2}):(\d{2})$/.exec(String(value || ''));
   if (!match) return NaN;
@@ -238,8 +240,27 @@ function isPlannerAssignment(row) {
 
 // The validated planner ({ capacity, occupancy, inquiries, assignmentFor(inquiryId) }), or null when
 // any part is malformed, duplicated or ambiguous. Only a value returned here may populate the UI.
+export const STUDENT_PREFIX = 'student:';
+// A registered student row: { id, name, grade, schedule: null | individual recurring schedule }. The schedule is
+// validated by the same normalizer the student screen uses; any invalid row rejects the whole response.
+function plannerStudent(row) {
+  if (!isPlainObject(row) || !isUuid(row.id) || !isOptionalText(row.name) || !isOptionalText(row.grade)) return null;
+  let schedule = null;
+  if (row.schedule !== null && row.schedule !== undefined) {
+    try { schedule = normalizedIndividualRecurringSchedule(row.schedule, row.id); } catch { return null; }
+  }
+  return { id: row.id, name: row.name || '', grade: row.grade || '', schedule };
+}
+// Planner view of a student's weekly schedule, shaped like an assignment so one draft/editor serves both.
+const studentAssignment = (student) => (student.schedule ? {
+  id: student.schedule.id, revision: student.schedule.revision, mode: student.schedule.mode, status: 'confirmed',
+  course_title: '', unit_title: '', mix_reviewed: true,
+  slots: student.schedule.slots.map((slot) => slotRange(slot.weekday, slot.start_time)),
+} : null);
+
 export function canonicalPlanner(data) {
   if (!isPlainObject(data) || !Array.isArray(data.inquiries) || !Array.isArray(data.assignments)
+    || !(data.students === undefined || Array.isArray(data.students))
     || !Number.isInteger(data.capacity) || data.capacity <= 0 || canonicalOccupancy(data.occupancy, data.capacity) === null) return null;
   const inquiryIds = new Set();
   for (const row of data.inquiries) {
@@ -259,11 +280,23 @@ export function canonicalPlanner(data) {
     byInquiry.set(inquiryKey, row);
   }
   for (const id of byInquiry.keys()) if (!inquiryIds.has(id)) byInquiry.delete(id);
+  const students = new Map();
+  for (const raw of data.students || []) {
+    const student = plannerStudent(raw);
+    if (!student || students.has(student.id.toLowerCase())) return null;
+    students.set(student.id.toLowerCase(), student);
+  }
+  const studentKey = (id) => (typeof id === 'string' && id.startsWith(STUDENT_PREFIX) ? id.slice(STUDENT_PREFIX.length).toLowerCase() : null);
   return {
     capacity: data.capacity,
     occupancy: data.occupancy,
     inquiries: [...data.inquiries],
-    assignmentFor: (id) => (isUuid(id) ? byInquiry.get(id.toLowerCase()) || null : null),
+    students: [...students.values()],
+    studentFor: (key) => students.get(studentKey(key)) || null,
+    assignmentFor: (id) => {
+      if (studentKey(id) !== null) { const student = students.get(studentKey(id)); return student ? studentAssignment(student) : null; }
+      return isUuid(id) ? byInquiry.get(id.toLowerCase()) || null : null;
+    },
   };
 }
 
@@ -306,6 +339,15 @@ export function assignmentMatchesIntent(assignment, intent, { requireEnd = true 
     && assignment.status === intent.status
     && assignment.mix_reviewed === intent.reviewed
     && slotsMatch(assignment.slots, slots, requireEnd);
+}
+
+// A registered student's schedule save (admin_save_individual_recurring_schedule): proven only by the
+// student's own schedule at revision expected + 1 with the same mode and slot set.
+export function studentScheduleMatchesIntent(assignment, intent) {
+  if (!isPlainObject(assignment) || !isPlainObject(intent) || !Number.isInteger(intent.expected) || intent.expected < 0) return false;
+  const slots = intentSlots(intent);
+  return slots !== null && assignment.revision === intent.expected + 1 && assignment.mode === intent.mode
+    && slotsMatch(assignment.slots, slots, true);
 }
 
 // admin_save_schedule_assignment success: { result:'saved', assignment (this exact intent), occupancy }.
@@ -366,6 +408,8 @@ export function scheduleErrorCopy(error) {
   if (message.includes('schedule capacity exceeded')) return '학원 동시 정원 6명을 초과합니다. 다른 시간을 선택해 주세요.';
   if (message.includes('schedule assignment changed')) return '다른 관리자가 먼저 변경했습니다. 최신 시간표를 다시 확인해 주세요.';
   if (message.includes('course mix review required')) return '현재 과정 구성을 확인하고 과정 구성 확인란에 체크해 주세요.';
+  if (message.includes('individual schedule changed')) return '다른 관리자가 먼저 변경했습니다. 최신 시간표를 다시 확인해 주세요.';
+  if (message.includes('overlaps existing student session')) return '이 학생의 기존 수업·보강과 시간이 겹칩니다. 다른 시간을 선택해 주세요.';
   if (message.includes('admin required')) return '관리자 권한이 필요합니다. 다시 로그인해 주세요.';
   return message || '저장하지 못했습니다.';
 }

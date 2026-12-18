@@ -30,8 +30,9 @@ const ACCOUNT_LINKED = new Set(['assignments_principal_check', 'assignments_subm
 // Every describe block gets its own database so seeded rows never leak between populations.
 function useFreshDb() {
   beforeAll(async () => {
-    // The migration is the last link of the canonical chain (guarded by operations-migration-chain-pglite).
-    expect(OPS_MIGRATIONS.at(-1)).toBe(MIGRATION);
+    // The migration is part of the canonical chain (order guarded by operations-migration-chain-pglite);
+    // later planner-only migrations may follow it.
+    expect(OPS_MIGRATIONS).toContain(MIGRATION);
     db = await createOpsDb(OPS_MIGRATIONS, { supabaseDefaultPrivileges: true });
     await asActor(db);
   }, 120_000);
