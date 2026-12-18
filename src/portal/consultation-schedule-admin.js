@@ -22,7 +22,6 @@ const RECONCILED_COPY = '학습시간 배정을 저장했습니다. 저장 응�
 const UNCONFIRMED_COPY = '저장 결과 확인 필요: 서버 시간표에서 제출한 내용이 저장된 것을 확인하지 못했습니다. 작성 중인 내용은 그대로 두었습니다. 저장됐는지 확인하고, 필요하면 같은 내용 그대로 다시 저장하세요.';
 // The selector also lists first-consultation (consult_scheduled) inquiries so the consultation page can
 // be opened for them; this post-consultation decision record is saved only after the consultation.
-const PRE_CONSULT_COPY = '상담 예약 학생은 이 정원 판단 기록을 아직 저장할 수 없습니다. 위의 상담용 시간표 열기에서 상담 후보로 고르세요.';
 const RELOADED_COPY = '저장된 일정을 다시 표시했습니다.';
 const RELOAD_FAILED_COPY = '최신 시간표를 다시 불러오지 못했습니다. 새로고침해 주세요.';
 const UNCONFIRMED_RELOAD_FAILED_COPY = '저장 결과 확인 필요: 저장 결과를 확인할 수 없고 최신 시간표도 다시 불러오지 못했습니다. 새로고침한 뒤 저장됐는지 확인해 주세요.';
@@ -66,7 +65,6 @@ export function bindConsultationScheduleAdmin(document, {
   // the first of several contradictory rows.
   const inquiries = () => state.data?.inquiries ?? [];
   const inquiryFor = (id) => inquiries().find((row) => row.id === id) || null;
-  const preConsultation = (id) => inquiryFor(id)?.state === 'consult_scheduled';
   const assignmentFor = (id) => state.data?.assignmentFor(id) ?? null;
   const capacity = () => state.data?.capacity ?? 6;
   const isStudentKey = (id) => typeof id === 'string' && id.startsWith(STUDENT_PREFIX);
@@ -219,8 +217,7 @@ export function bindConsultationScheduleAdmin(document, {
       byId('scheduleConfirmMode').textContent = '';
     } else {
       const progress = draftProgress(draft.mode, draft.slots);
-      status.textContent = preConsultation(draft.owner) ? [draft.notice, PRE_CONSULT_COPY].filter(Boolean).join(' ')
-        : [draft.notice, progress].filter(Boolean).join(' ') || READY_COPY;
+      status.textContent = [draft.notice, progress].filter(Boolean).join(' ') || READY_COPY;
       const person = personFor(draft.owner);
       byId('scheduleConfirmStudent').textContent = [person?.name, person?.grade, isStudentKey(draft.owner) ? '재원생' : ''].filter(Boolean).join(' · ');
       byId('scheduleConfirmMode').textContent = MODE_COPY[draft.mode];
@@ -230,7 +227,7 @@ export function bindConsultationScheduleAdmin(document, {
   }
   function syncSave() {
     const draft = state.draft;
-    byId('scheduleSave').disabled = busy() || !draft || !draftComplete(draft.mode, draft.slots) || preConsultation(draft.owner);
+    byId('scheduleSave').disabled = busy() || !draft || !draftComplete(draft.mode, draft.slots);
     const lock = locked();
     for (const control of [...document.querySelectorAll('input[name=scheduleMode]'),
       byId('scheduleCourse'), byId('scheduleUnit'), byId('scheduleStatus'), byId('scheduleMixReviewed')]) {
@@ -337,7 +334,6 @@ export function bindConsultationScheduleAdmin(document, {
   async function onSave(event) {
     event.preventDefault();
     if (busy() || !active() || !state.draft) return;
-    if (preConsultation(state.draft.owner)) { byId('scheduleResult').textContent = PRE_CONSULT_COPY; return; }
     byId('scheduleResult').textContent = '';
     let value;
     try {

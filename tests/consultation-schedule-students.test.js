@@ -54,7 +54,7 @@ describe('planner lists registered students next to consultation students', () =
     const ctx = setup([{ data: payload() }]);
     await ctx.controller.refresh();
     const labels = [...ctx.d.querySelectorAll('#scheduleStudentChips [data-inquiry-id]')].map((c) => c.textContent);
-    expect(labels).toEqual(['상담생중2', '재원생중3 · 재원생 · 시간표 있음', '새재원생고1 · 재원생 · 시간표 없음']);
+    expect(labels).toEqual(['상담생중2 · 상담 예약', '재원생중3 · 재원생 · 시간표 있음', '새재원생고1 · 재원생 · 시간표 없음']);
     chip(ctx.d, `student:${S1}`).click();
     expect([...ctx.d.querySelectorAll('#scheduleWeeklyBody button[aria-pressed="true"]')].length).toBe(3);
     // registered students have no course/unit/status/mix fields; the apply-from-today note is shown

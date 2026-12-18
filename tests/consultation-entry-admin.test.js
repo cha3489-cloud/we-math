@@ -59,24 +59,18 @@ describe('explicit consultation entry from the operator planner', () => {
     expect(link.getAttribute('href')).not.toContain('?');
   });
 
-  it('lists consult_scheduled inquiries but keeps the post-consultation save disabled for them', async () => {
+  it('lists consult_scheduled inquiries and lets the operator save their learning time', async () => {
     const { d, client } = await bindPlanner();
     expect(chip(d, I1).textContent).toContain('상담 예약');
     chip(d, I1).click();
     await flush();
     await pickBasic(d);
-    expect(d.getElementById('scheduleSave').disabled).toBe(true);
-    expect(d.getElementById('scheduleDraftStatus').textContent).toContain('상담용 시간표');
+    expect(d.getElementById('scheduleSave').disabled).toBe(false);
     d.getElementById('scheduleCourse').value = '과정';
     d.getElementById('scheduleUnit').value = '단원';
     d.getElementById('scheduleMixReviewed').checked = true;
     d.getElementById('scheduleAssignmentForm').dispatchEvent(new d.defaultView.Event('submit', { cancelable: true }));
     await flush();
-    expect(client.rpc.mock.calls.filter(([fn]) => fn === 'admin_save_schedule_assignment')).toEqual([]);
-    // A consulted inquiry keeps the existing post-consultation save.
-    chip(d, I2).click();
-    await flush();
-    await pickBasic(d);
-    expect(d.getElementById('scheduleSave').disabled).toBe(false);
+    expect(client.rpc.mock.calls.filter(([fn]) => fn === 'admin_save_schedule_assignment')).toHaveLength(1);
   });
 });

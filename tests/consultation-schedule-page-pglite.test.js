@@ -397,18 +397,20 @@ describe('database ↔ consultation page contract agreement', () => {
 });
 
 describe('operator planner entry', () => {
-  it('lists consult_scheduled inquiries while the post-consultation save still rejects them', async () => {
+  it('lists consult_scheduled inquiries and lets the operator planner save them', async () => {
     await boot();
     const scheduled = await inquiry(1, 'consult_scheduled');
     const consulted = await inquiry(2, 'consulted');
     await inquiry(3, 'contacted');
     const planner = (await one(`select public.admin_schedule_planner() v`)).v;
     expect(planner.inquiries.map((i) => [i.id, i.state]).sort()).toEqual([[scheduled, 'consult_scheduled'], [consulted, 'consulted']].sort());
-    await expect(operatorDecision({ request: 1, id: scheduled })).rejects.toThrow(/eligible consultation inquiry required/);
+    // Operator planner accepts a scheduled/just-held consultation (registered-students release).
+    expect((await operatorDecision({ request: 1, id: scheduled })).result).toBe('saved');
     // A page candidate shows in the planner as an unreviewed consulting record.
-    await saveCandidate({ request: 2, id: scheduled });
+    const other = await inquiry(4, 'consult_scheduled');
+    await saveCandidate({ request: 2, id: other });
     const after = (await one(`select public.admin_schedule_planner() v`)).v;
-    expect(after.assignments.find((a) => a.inquiry_id === scheduled)).toMatchObject({ status: 'consulting', mix_reviewed: false, revision: 1 });
+    expect(after.assignments.find((a) => a.inquiry_id === other)).toMatchObject({ status: 'consulting', mix_reviewed: false, revision: 1 });
     // The operator planner still requires mix review for counted decisions.
     await expect(db.query(`select public.admin_save_schedule_assignment($1,$2,0,'과정','단원','basic','trial',false,$3::jsonb)`,
       [uuid(3), consulted, JSON.stringify(basic)])).rejects.toThrow(/course mix review required/);
