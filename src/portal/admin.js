@@ -347,7 +347,7 @@ function learningPopulation(rows, kind) {
 const populationRows = (entries) => entries.map((entry) => entry.row);
 
 async function fetchQueuePage(cursor, pageSize) {
-  let query = supabase.from('assignments').select(QUEUE_SELECT)
+  let query = supabase.from('assignments').select(QUEUE_SELECT).is('archived_at', null)
     .order('id').limit(pageSize);
   if (cursor !== null) query = query.gt('id', cursor);
   const { data, error } = await query;
@@ -1609,6 +1609,22 @@ function assignmentStudent(item) {
 function dueText(item) {
   return item.due_at ? '마감 ' + new Date(item.due_at).toLocaleString('ko-KR') : '마감 없음';
 }
+async function refreshAfterArchive() {
+  await Promise.allSettled([loadWorkflows(), typeof loadOperationsSummary === 'function' ? loadOperationsSummary() : null]);
+}
+byId('workflowArchiveBulk').addEventListener('click', async () => {
+  const before = byId('workflowArchiveBefore').value;
+  const out = byId('workflowArchiveStatus');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(before)) { out.textContent = '기준 날짜를 선택해 주세요.'; return; }
+  if (!window.confirm(before + ' 이전에 마감된 미제출 과제를 모두 종료할까요? 제출 기록이 있는 과제는 종료되지 않습니다.')) return;
+  const button = byId('workflowArchiveBulk'); button.disabled = true;
+  try {
+    const { data, error } = await supabase.rpc('admin_archive_unsubmitted_before', { p_before: before });
+    if (error) throw error;
+    out.textContent = data + '건을 종료했습니다.';
+    await refreshAfterArchive();
+  } catch (error) { out.textContent = '종료하지 못했습니다: ' + error.message; } finally { button.disabled = false; }
+});
 function workflowCard(item) {
   const meta = adminWorkflowMeta(item);
   const card = document.createElement('article');
@@ -1625,6 +1641,22 @@ function workflowCard(item) {
     card.append(accountStatus);
   }
   card.append(title, metaLine);
+  const archive = document.createElement('button');
+  archive.type = 'button'; archive.className = 'secondary small';
+  archive.textContent = item.archived_at ? '종료 취소(되살리기)' : '과제 종료';
+  archive.addEventListener('click', async () => {
+    archive.disabled = true;
+    try {
+      const { error } = await supabase.rpc('admin_set_assignments_archived', { p_ids: [item.id], p_archived: !item.archived_at });
+      if (error) throw error;
+      await refreshAfterArchive();
+    } catch (error) { showError(byId('adminError'), error.message); archive.disabled = false; }
+  });
+  if (item.archived_at) {
+    const closed = document.createElement('span'); closed.className = 'account-status status-suspended'; closed.textContent = '종료됨(학생에게 안 보임)';
+    card.append(closed);
+  }
+  card.append(archive);
   if (item.description) { const description = document.createElement('p'); description.textContent = item.description; card.append(description); }
 
   const attempts = normalizeRelation(item.submissions).sort((a, b) => b.attempt_no - a.attempt_no);
@@ -1666,7 +1698,7 @@ const OPERATIONS_SUMMARY_SELECT = `id,student_id,title,due_at,profiles!assignmen
 const QUESTION_SUMMARY_SELECT = `id,student_id,profiles!questions_student_id_fkey(name,suspended_at,${ACCOUNT_LINK_EMBED})`;
 const operationsSummaryRequestGate = createLatestRequestGate();
 async function fetchOperationsSummaryPage(cursor, pageSize) {
-  let query = supabase.from('assignments').select(OPERATIONS_SUMMARY_SELECT)
+  let query = supabase.from('assignments').select(OPERATIONS_SUMMARY_SELECT).is('archived_at', null)
     .order('id').limit(pageSize);
   if (cursor !== null) query = query.gt('id', cursor);
   const { data, error } = await query;
@@ -1885,8 +1917,8 @@ function setWorkflowStudentFilter(profileId, studentName = '') {
 byId('workflowFilterClear').addEventListener('click', () => setWorkflowStudentFilter(''));
 
 const WORKFLOW_PAGE_SIZE = 50;
-const WORKFLOW_SELECT = 'id,student_id,title,description,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,review_internal_notes(note,updated_at),feedback(body,auto_composed,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
-const LEGACY_FEEDBACK_SELECT = 'id,student_id,title,description,due_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,feedback(body,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
+const WORKFLOW_SELECT = 'id,student_id,title,description,due_at,archived_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,review_internal_notes(note,updated_at),feedback(body,auto_composed,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
+const LEGACY_FEEDBACK_SELECT = 'id,student_id,title,description,due_at,archived_at,profiles!assignments_student_id_fkey(name,suspended_at),submissions(id,attempt_no,status,body,file_paths,submitted_at,feedback(body,created_at,feedback_items(problem_ref,review_tag,comment,redo_required)))';
 let workflowPage = 0;
 let workflowStudentFilter = '';
 let workflowStudentProfileId = '';

@@ -626,3 +626,4 @@ body.student-portal .mobile-action-bar{background:rgba(255,255,255,.94)}
 html:has(body.student-portal){background:#f4fbf8}
 body.student-portal::before{height:420px;-webkit-mask-image:linear-gradient(#000 40%,transparent);mask-image:linear-gradient(#000 40%,transparent)}
 body.student-portal{background:#f4fbf8}
+.workflow-archive-bar{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#f8fafc}.workflow-archive-bar label{display:grid;gap:4px;font-size:.85rem}.workflow-archive-bar input{width:auto;min-height:44px}.workflow-archive-bar .meta{flex:1 1 220px;margin:0;font-size:.82rem}
