@@ -3,10 +3,17 @@
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://sequencemath.co.kr/</loc>
-    <lastmod>2026-08-06</lastmod>
+    <lastmod>2026-12-22</lastmod>
     <changefreq>monthly</changefreq>
     <priority>1.0</priority>
     <xhtml:link rel="alternate" hreflang="ko" href="https://sequencemath.co.kr/" />
+  </url>
+  <url>
+    <loc>https://sequencemath.co.kr/consultation/</loc>
+    <lastmod>2026-12-22</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://sequencemath.co.kr/consultation/" />
   </url>
   <url>
     <loc>https://sequencemath.co.kr/tuition/</loc>
