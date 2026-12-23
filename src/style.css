@@ -2282,3 +2282,17 @@ button.consultation-path-card {
 @media (min-width: 861px) and (max-width: 1100px) {
   .consultation-path-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.home-directions { margin-top: 18px; padding: 22px 24px; border: 1px solid var(--ink-200); border-radius: var(--radius-lg); background: var(--pure); }
+.home-directions h3 { margin: 0 0 12px; font-size: 1.1rem; letter-spacing: -.02em; }
+.home-directions ul { display: grid; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; color: var(--ink-700, var(--ink-600)); line-height: 1.65; }
+.home-directions li b { display: inline-block; min-width: 4.4em; margin-right: 6px; color: var(--ink-900); }
+.home-directions-actions .btn-fill { display: inline-flex; }
+@media (max-width: 860px) { .home-directions { padding: 18px; } .home-directions li b { display: block; margin-bottom: 1px; } }
+
+.director-card { display: flex; align-items: center; gap: 16px; margin: 28px 0 0; padding: 14px; border: 1px solid var(--ink-200); border-radius: var(--radius-lg); background: var(--pure); }
+.director-card img { flex: none; width: 96px; height: 120px; border-radius: 12px; object-fit: cover; object-position: top; }
+.director-card figcaption { display: grid; gap: 4px; line-height: 1.55; }
+.director-card figcaption b { font-size: 1rem; color: var(--ink-900); }
+.director-card figcaption span { font-size: .92rem; color: var(--ink-600); }
+.home-directions-photo { display: block; width: 100%; max-width: 520px; height: auto; margin: 0 0 16px; border-radius: 12px; }

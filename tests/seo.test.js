@@ -65,3 +65,48 @@ describe('Naver booking CTA, consultation share card and sitemap freshness', () 
     expect(block('https://sequencemath.co.kr/')).toContain('<lastmod>2026-12-22</lastmod>');
   });
 });
+
+describe('directions, 404 page, sitemap coverage and stale share images', () => {
+  const html = read('index.html');
+  it('tells visitors how to get there, including the stairs and parking facts', () => {
+    expect(html).toContain('id="directions"');
+    expect(html).toContain('병점역 1번 출구에서 약 1km');
+    expect(html).toContain("엘리베이터가 없어 계단");
+    expect(html).toContain('주차가 어렵습니다');
+    expect(html).toMatch(/href="https:\/\/m\.place\.naver\.com\/place\/3658319227\/home"[^>]*rel="noopener noreferrer"/);
+  });
+
+  it('ships a noindex 404 page with a way back home', () => {
+    const page = read('public/404.html');
+    expect(page).toContain('noindex');
+    expect(page).toContain('href="/"');
+    expect(page).toContain('href="/consultation/"');
+  });
+
+  it('lists the public school map in the sitemap', () => {
+    expect(read('public/sitemap.xml')).toContain('<loc>https://sequencemath.co.kr/school-map/</loc>');
+  });
+
+  it('no share image still says the academy is only preparing to open', async () => {
+    const { readdirSync, readFileSync: rf } = await import('node:fs');
+    const current = rf(resolve(root, 'public/img/og-sequence-math.png'));
+    for (const name of ['og-image.png', 'og-byeongjeom.png', 'og-byeongjeom-december-2026.png']) {
+      expect(rf(resolve(root, 'public/img', name)).equals(current), name).toBe(true);
+    }
+    expect(readdirSync(resolve(root, 'public/img')).includes('og-sequence-math.png')).toBe(true);
+  });
+});
+
+describe('real photos on the home page', () => {
+  const html = read('index.html');
+  it('shows the director and the signboard with alt text, sizes and lazy loading', () => {
+    for (const src of ['/img/director-profile.jpg', '/img/academy-signboard.jpg']) {
+      const tag = html.match(new RegExp(`<img[^>]*src="${src}"[^>]*>`))?.[0] || '';
+      expect(tag, src).toMatch(/alt="[^"]{6,}"/);
+      expect(tag).toMatch(/width="\d+"/);
+      expect(tag).toMatch(/height="\d+"/);
+      expect(tag).toContain('loading="lazy"');
+    }
+    expect(html).toContain('2층입니다');
+  });
+});

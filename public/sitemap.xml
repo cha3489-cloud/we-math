@@ -16,6 +16,13 @@
     <xhtml:link rel="alternate" hreflang="ko" href="https://sequencemath.co.kr/consultation/" />
   </url>
   <url>
+    <loc>https://sequencemath.co.kr/school-map/</loc>
+    <lastmod>2026-12-12</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://sequencemath.co.kr/school-map/" />
+  </url>
+  <url>
     <loc>https://sequencemath.co.kr/tuition/</loc>
     <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
