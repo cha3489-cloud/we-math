@@ -1785,6 +1785,12 @@ footer {
 .blog-brand span { display: block; margin-top: 2px; font-size: 9px; letter-spacing: .18em; color: var(--ink-500); text-transform: uppercase; }
 .blog-home-link { font-size: 13px; color: var(--ink-600); }
 .blog-home-link:hover { color: var(--ink-900); }
+.blog-topbar-actions { display: flex; align-items: center; gap: 24px; }
+.blog-cta { padding: 10px 16px; background: var(--ink-900); color: var(--paper); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.blog-cta:hover { background: var(--ink-800); }
+.blog-footer { padding: 40px max(var(--section-px), calc((100vw - var(--max-width)) / 2)); border-top: 1px solid var(--ink-200); background: var(--ink-050); color: var(--ink-600); font-size: 13px; line-height: 1.9; }
+.blog-footer strong { color: var(--ink-900); }
+.blog-footer a { color: var(--ink-900); font-weight: 700; border-bottom: 1px solid var(--ink-900); }
 .blog-hero { padding: 96px 0 72px; border-bottom: 1px solid var(--ink-100); }
 .blog-hero h1 { max-width: 760px; font-size: clamp(38px, 6vw, 68px); line-height: 1.08; letter-spacing: -.055em; }
 .blog-hero p { max-width: 620px; margin-top: 24px; color: var(--ink-600); font-size: 17px; line-height: 1.8; }
@@ -1837,6 +1843,9 @@ footer {
 
 @media (max-width: 700px) {
   .blog-topbar { padding: 15px 20px; }
+  .blog-topbar-actions { gap: 14px; }
+  .blog-home-link { font-size: 12px; }
+  .blog-footer { padding: 32px 20px; }
   .blog-hero { padding: 68px 0 52px; }
   .blog-card { grid-template-columns: 1fr 24px; gap: 14px; }
   .blog-card-meta { grid-column: 1 / -1; }
