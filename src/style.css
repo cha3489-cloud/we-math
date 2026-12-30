@@ -2305,3 +2305,23 @@ button.consultation-path-card {
 .director-card figcaption b { font-size: 1rem; color: var(--ink-900); }
 .director-card figcaption span { font-size: .92rem; color: var(--ink-600); }
 .home-directions-photo { display: block; width: 100%; max-width: 520px; height: auto; margin: 0 0 16px; border-radius: 12px; }
+
+.home-contact-hours { margin: 16px 0 0; padding: 14px 18px; border-radius: var(--radius-lg); background: var(--ink-50, #f6f7f8); color: var(--ink-700, var(--ink-600)); line-height: 1.7; font-size: .95rem; }
+.home-contact-hours b { margin-right: 8px; color: var(--ink-900); }
+.consultation-flow { margin: 18px 0 0; padding: 14px 18px; border: 1px solid var(--ink-200); border-radius: var(--radius-lg); background: var(--pure); }
+.consultation-flow summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.consultation-flow ol { margin: 6px 0 4px; padding-left: 20px; line-height: 1.7; color: var(--ink-600); }
+.consultation-done { margin: 18px 0 0; padding: 18px; border: 1px solid #b7dcc9; border-radius: var(--radius-lg); background: #eefaf5; line-height: 1.7; }
+.consultation-done h3 { margin: 0 0 6px; font-size: 1.1rem; }
+.consultation-done p { margin: 0 0 8px; }
+.consultation-done a { font-weight: 700; }
+.mobile-cta-bar { display: none; }
+@media (max-width: 860px) {
+  .mobile-cta-bar { position: fixed; right: 0; bottom: 0; left: 0; z-index: 310; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--ink-200); background: var(--ink-200); box-shadow: 0 -6px 18px rgba(0,0,0,.08); }
+  .mobile-cta-bar a { display: flex; align-items: center; justify-content: center; min-height: 52px; background: var(--pure); color: var(--ink-900); font-weight: 800; font-size: .95rem; text-decoration: none; }
+  .mobile-cta-bar a:nth-child(2) { background: #FEE500; }
+  .mobile-cta-bar a:nth-child(3) { background: #03C75A; color: #fff; }
+  .float-kakao, .float-naver { display: none; }
+  .float-buttons { bottom: calc(68px + env(safe-area-inset-bottom)); right: 16px; }
+  body { padding-bottom: calc(52px + env(safe-area-inset-bottom)); }
+}

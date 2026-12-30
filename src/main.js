@@ -148,6 +148,8 @@ function initForm() {
       pending = null;
       trackEvent('generate_lead', { lead_source: 'consultation_form' });
       showToast('✅ 상담 신청이 접수되었습니다. 확인 후 연락드리겠습니다.');
+      const done = document.getElementById('consultationDone');
+      if (done) { done.hidden = false; done.scrollIntoView({ behavior: 'smooth', block: 'center' }); done.focus({ preventScroll: true }); }
     } catch (error) {
       const failure = await error?.context?.clone?.().json().catch(() => null);
       if (failure?.conflict === true) {

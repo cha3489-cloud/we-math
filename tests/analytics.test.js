@@ -89,15 +89,17 @@ describe('방문 유입 분석', () => {
     context.documentObj.addEventListener = vi.fn((type, handler) => { listeners[type] = handler; });
     expect(initContactTracking(context)).toBe(true);
 
-    const link = (href) => ({ closest: () => ({ getAttribute: () => href }) });
+    const link = (href, placement = null) => ({ closest: () => ({ getAttribute: (name) => (name === 'href' ? href : placement) }) });
     listeners.click({ target: link('tel:010-2496-4031') });
     listeners.click({ target: link('/blog/') });
+    listeners.click({ target: link('https://m.place.naver.com/place/3658319227/ticket', 'mobile_bar') });
     listeners.play({ target: { tagName: 'VIDEO' } });
     listeners.play({ target: { tagName: 'VIDEO' } });
 
     const events = context.windowObj.dataLayer.slice(2).map((c) => [...c]);
     expect(events).toEqual([
       ['event', 'contact_click', { contact_method: 'tel', page_path: '/' }],
+      ['event', 'contact_click', { contact_method: 'naver_booking', page_path: '/', placement: 'mobile_bar' }],
       ['event', 'promo_video_play', { page_path: '/' }],
     ]);
   });
@@ -116,5 +118,13 @@ describe('방문 유입 분석', () => {
 
   it('운영 기본값으로 GA4 측정 ID를 제공한다', () => {
     expect(read('src/analytics.js')).toContain("const DEFAULT_MEASUREMENT_ID = 'G-BXMYNFJFZ8'");
+  });
+});
+
+describe('Naver booking and place clicks are measured', () => {
+  it('classifies Naver ticket and place links', () => {
+    expect(contactMethodFor('https://m.place.naver.com/place/3658319227/ticket')).toBe('naver_booking');
+    expect(contactMethodFor('https://m.place.naver.com/place/3658319227/home')).toBe('naver_place');
+    expect(contactMethodFor('https://example.com/place/1/ticket')).toBeNull();
   });
 });

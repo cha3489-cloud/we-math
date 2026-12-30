@@ -49,6 +49,8 @@ export function trackEvent(name, params = {}, windowObj = typeof window !== 'und
 const CONTACT_LINKS = [
   { method: 'tel', match: (href) => href.startsWith('tel:') },
   { method: 'kakao', match: (href) => href.includes('pf.kakao.com') },
+  { method: 'naver_booking', match: (href) => /^https:\/\/m\.place\.naver\.com\/place\/\d+\/ticket/.test(href) },
+  { method: 'naver_place', match: (href) => /^https:\/\/m\.place\.naver\.com\/place\/\d+\/home/.test(href) },
   { method: 'consultation_page', match: (href) => /^(https:\/\/sequencemath\.co\.kr)?\/consultation\/?(\?|#|$)/.test(href) },
 ];
 
@@ -64,7 +66,10 @@ export function initContactTracking({ windowObj, documentObj }) {
   documentObj.addEventListener('click', (event) => {
     const link = event.target?.closest?.('a[href]');
     const method = contactMethodFor(link?.getAttribute('href') ?? '');
-    if (method) trackEvent('contact_click', { contact_method: method, page_path: page }, windowObj);
+    if (method) {
+      const placement = link.getAttribute('data-placement');
+      trackEvent('contact_click', { contact_method: method, page_path: page, ...(placement ? { placement } : {}) }, windowObj);
+    }
   });
 
   let played = false;
