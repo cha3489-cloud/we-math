@@ -110,3 +110,34 @@ describe('real photos on the home page', () => {
     expect(html).toContain('2층입니다');
   });
 });
+
+describe('home contact hours, mobile action bar, school map link, FAQ and after-submit guidance', () => {
+  const html = read('index.html');
+  const consultation = read('consultation/index.html');
+  it('links the school map from the footer without recruiting copy', () => {
+    expect(html).toContain('href="/school-map/"');
+    const tag = html.match(/<a href="\/school-map\/">[^<]*<\/a>/)[0];
+    expect(tag).not.toMatch(/상담|신청|모집|등록/);
+  });
+  it('states when to expect an answer', () => {
+    expect(html).toContain('id="contact-hours"');
+    expect(html).toContain('평일 11:00–23:00 · 주말 11:00–18:00');
+  });
+  it('has a mobile bar with phone, Kakao and Naver booking', () => {
+    const bar = html.match(/<nav class="mobile-cta-bar"[\s\S]*?<\/nav>/)[0];
+    expect(bar).toContain('tel:010-2496-4031');
+    expect(bar).toContain('pf.kakao.com/_xgxhDxeX/chat');
+    expect(bar).toContain('m.place.naver.com/place/3658319227/ticket');
+    expect((bar.match(/data-placement="mobile_bar"/g) || []).length).toBe(3);
+  });
+  it('adds FAQ entries with only approved facts and no capacity or deadline wording', () => {
+    for (const q of ['수업은 일주일에 몇 번, 몇 시간 하나요?', '한 시간대에 몇 명이 함께 수업하나요?', '상담 신청 후에는 어떻게 진행되나요?', '방문 상담 때 주차가 가능한가요?']) expect(html).toContain(q);
+    expect(html).toContain('현재 같은 시간대 6명 규모');
+    expect(html).not.toMatch(/최대 ?\d+명|마감|선착순|잔여/);
+  });
+  it('explains the consultation and shows a confirmation panel after submit', () => {
+    expect(consultation).toContain('30분 진단상담에서는 무엇을 하나요?');
+    expect(consultation).toMatch(/id="consultationDone"[^>]*hidden/);
+    expect(read('src/main.js')).toContain("getElementById('consultationDone')");
+  });
+});

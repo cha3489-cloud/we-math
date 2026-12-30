@@ -36,7 +36,7 @@ describe('consultation form UI', () => {
     expect(html).not.toMatch(/채널 준비 중|채널 개설 후/);
 
     const kakaoLinks = [...`${landing}\n${html}`.matchAll(/<a\b([^>]*href="https:\/\/pf[.]kakao[.]com\/_xgxhDxeX\/chat"[^>]*)>/g)];
-    expect(kakaoLinks).toHaveLength(4);
+    expect(kakaoLinks).toHaveLength(6);
     for (const [, attributes] of kakaoLinks) {
       expect(attributes).toContain('target="_blank"');
       expect(attributes).toContain('rel="noopener noreferrer"');
